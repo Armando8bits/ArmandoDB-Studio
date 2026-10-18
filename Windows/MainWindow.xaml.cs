@@ -192,7 +192,9 @@ public partial class MainWindow : Window
     private async void Window_Loaded(object sender, RoutedEventArgs e)
     {
         StartRecovery();
-        await ConnectAsync();
+        RestoreOfflineSession();
+        // Directamente al diálogo: conectar no debe llevarse a la conexión elegida una pestaña restaurada sin conexión.
+        await ConnectCoreAsync(emptyTab: true);
     }
 
     private void OpenDataFolder_Click(object sender, RoutedEventArgs e)
@@ -880,23 +882,32 @@ public partial class MainWindow : Window
 
     // ---------- Sesiones ----------
 
-    /// <summary>Reabre los archivos que esta conexión tenía abiertos la última vez.</summary>
-    private bool RestoreSession(ConnectionProfile profile, string? defaultDatabase)
+    /// <summary>
+    /// Reabre las pestañas que esta conexión tenía la última vez: sus archivos y, si al salir había cambios sin
+    /// guardar (o consultas que nunca se guardaron), su texto tal como estaba, todavía pendiente de guardar.
+    /// </summary>
+    /// <param name="key">Sesión a restaurar; por defecto, la de la conexión (su nombre).</param>
+    private bool RestoreSession(ConnectionProfile profile, string? defaultDatabase, string? key = null)
     {
         bool restored = false;
         _suspendSessionSave = true;
         try
         {
-            foreach (var saved in SessionStore.Load(profile.Name))
+            foreach (var saved in SessionStore.Load(key ?? profile.Name))
             {
-                if (!File.Exists(saved.Path)) continue;
+                bool hasFile = saved.Path.Length > 0;
+                // Sin cambios pendientes, la pestaña es su archivo: si ya no existe, no hay nada que reabrir.
+                if (saved.Text == null && (!hasFile || !File.Exists(saved.Path))) continue;
                 // Ya está abierto (p. ej. se abrió sin conexión y ahora se conecta): no se abre otra vez.
                 // Las pestañas que lo tenían sin conexión pasan a esta.
-                var open = _tabs.Where(t => string.Equals(t.Tab.FilePath, saved.Path, StringComparison.OrdinalIgnoreCase)).ToList();
+                var open = hasFile
+                    ? _tabs.Where(t => string.Equals(t.Tab.FilePath, saved.Path, StringComparison.OrdinalIgnoreCase)).ToList()
+                    : new List<TabEntry>();
                 if (open.Count > 0)
                 {
-                    foreach (var entry in open.Where(t => t.Tab.IsOffline))
-                        entry.Tab.ChangeConnectionAsync(profile, saved.Database ?? defaultDatabase).Watch("Conectar la pestaña");
+                    if (!profile.IsOffline)
+                        foreach (var entry in open.Where(t => t.Tab.IsOffline))
+                            entry.Tab.ChangeConnectionAsync(profile, saved.Database ?? defaultDatabase).Watch("Conectar la pestaña");
                     restored = true;
                     continue;
                 }
@@ -912,7 +923,8 @@ public partial class MainWindow : Window
                     var tab = AddTab(profile, saved.Database ?? defaultDatabase);
                     try
                     {
-                        tab.LoadFile(saved.Path);
+                        if (saved.Text != null) tab.RestoreUnsaved(hasFile ? saved.Path : null, saved.Text);
+                        else tab.LoadFile(saved.Path);
                     }
                     catch
                     {
@@ -944,25 +956,41 @@ public partial class MainWindow : Window
         return restored;
     }
 
-    /// <summary>Guarda, por cada conexión abierta, los archivos que tiene en pestañas.</summary>
-    private void SaveSessions()
+    /// <summary>
+    /// Guarda, por cada conexión abierta, las pestañas que tiene. Mientras se trabaja, solo sus archivos.
+    /// Al salir (<paramref name="includeUnsaved"/>), también el texto con cambios sin guardar y las consultas que
+    /// nunca se guardaron, y las pestañas sin conexión: salir no obliga a guardar y no se pierde nada.
+    /// </summary>
+    private void SaveSessions(bool includeUnsaved = false)
     {
         if (_suspendSessionSave) return;
-        var sessions = _databases.Keys.ToDictionary(
-            profile => profile.Name,
-            profile => AllGroups.SelectMany(VisualOrder)
-                .Where(t => t.Tab.Profile == profile && t.Tab.FilePath != null)
-                .DistinctBy(t => t.Tab.Script)   // las vistas duplicadas no se restauran: una pestaña por archivo
-                .Select(t => new SessionTab
-                {
-                    Path = t.Tab.FilePath!,
-                    Pinned = t.Pinned,
-                    Database = t.Tab.CurrentDatabase,
-                    // Las pestañas de ventanas flotantes vuelven al primer grupo de la principal al restaurar.
-                    Group = Math.Max(0, _main.Groups.IndexOf(t.Group)),
-                })
-                .ToList());
+        List<SessionTab> TabsOf(ConnectionProfile profile) => AllGroups.SelectMany(VisualOrder)
+            .Where(t => t.Tab.Profile == profile && (t.Tab.FilePath != null || (includeUnsaved && t.Tab.HasText)))
+            .DistinctBy(t => t.Tab.Script)   // las vistas duplicadas no se restauran: una pestaña por script
+            .Select(t => new SessionTab
+            {
+                Path = t.Tab.FilePath ?? "",
+                Text = includeUnsaved && t.Tab.IsDirty && t.Tab.HasText ? t.Tab.SqlEditor.Text : null,
+                Pinned = t.Pinned,
+                Database = t.Tab.CurrentDatabase,
+                // Las pestañas de ventanas flotantes vuelven al primer grupo de la principal al restaurar.
+                Group = Math.Max(0, _main.Groups.IndexOf(t.Group)),
+            })
+            .ToList();
+
+        var sessions = _databases.Keys.ToDictionary(profile => profile.Name, TabsOf);
+        if (includeUnsaved) sessions[SessionStore.OfflineKey] = TabsOf(ConnectionProfile.Offline);
         SessionStore.Save(sessions);
+    }
+
+    /// <summary>
+    /// Al arrancar: las pestañas que estaban sin conexión al salir. La sesión se vacía en cuanto se restauran
+    /// (desde aquí en adelante viven en sus pestañas), para no volver a abrirlas por duplicado.
+    /// </summary>
+    private void RestoreOfflineSession()
+    {
+        RestoreSession(ConnectionProfile.Offline, null, SessionStore.OfflineKey);
+        SessionStore.Save(new Dictionary<string, List<SessionTab>> { [SessionStore.OfflineKey] = new() });
     }
 
     // ---------- Pestañas ----------
@@ -1745,11 +1773,14 @@ public partial class MainWindow : Window
         entry.PinButton.ToolTip = entry.Pinned ? "Desanclar pestaña" : "Anclar pestaña";
     }
 
-    private bool CloseTab(TabEntry entry)
+    /// <param name="ask">
+    /// false al salir de la aplicación: los cambios sin guardar ya quedaron en la sesión y se recuperan al volver.
+    /// </param>
+    private bool CloseTab(TabEntry entry, bool ask = true)
     {
         var tab = entry.Tab;
         // Si quedan otras vistas del mismo script, cerrar esta no pierde nada: no se pregunta.
-        if (tab.IsDirty && tab.HasText && tab.IsLastView)
+        if (ask && tab.IsDirty && tab.HasText && tab.IsLastView)
         {
             Select(entry);
             var answer = MessageBox.Show(this, $"¿Guardar los cambios de {tab.Title}?", App.Name,
@@ -1780,18 +1811,18 @@ public partial class MainWindow : Window
         return true;
     }
 
+    /// <summary>
+    /// Salir no pregunta por los cambios sin guardar: se guardan en la sesión, con las consultas que nunca se
+    /// guardaron, y la próxima vez vuelven tal cual (todavía pendientes de guardar). Solo pregunta cerrar una
+    /// pestaña a mano.
+    /// </summary>
     private void Window_Closing(object? sender, CancelEventArgs e)
     {
-        // La sesión se guarda con lo que hay abierto ahora; cerrar las pestañas al salir no la vacía.
-        SaveSessions();
+        SaveSessions(includeUnsaved: true);
+        // Cerrar las pestañas al salir no debe vaciar la sesión que se acaba de guardar.
         _suspendSessionSave = true;
         foreach (var entry in _tabs.ToList())
-        {
-            if (CloseTab(entry)) continue;
-            e.Cancel = true;
-            _suspendSessionSave = false;
-            return;
-        }
+            CloseTab(entry, ask: false);
     }
 
     private void Tab_StateChanged(QueryTab tab)

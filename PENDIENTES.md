@@ -66,6 +66,7 @@ La referencia de uso está en `CLI.md`.
 ### Interfaz (comprobado por programa, no con teclado y ratón)
 
 - [ ] Vistas duplicadas, pestañas sin conexión, "Abrir reciente", "Guardar todo" y "Cerrar todas".
+- [ ] Salir sin guardar y volver: que las pestañas con cambios vuelvan al conectar, y las sin conexión al arrancar.
 - [ ] Ventanas de historial y de búsqueda: abrir un resultado con doble clic, filtros y atajos (Ctrl+H, Ctrl+Mayús+B; Reemplazar pasó a Ctrl+Mayús+H).
 
 - [ ] Atajos: Alt+flechas, Alt+Intro, Ctrl+R y Ctrl+Mayús+R.

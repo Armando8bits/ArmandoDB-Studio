@@ -5,7 +5,15 @@ namespace MySmdb;
 
 public class SessionTab
 {
+    /// <summary>Archivo de la pestaña; vacío si es una consulta que nunca se guardó.</summary>
     public string Path { get; set; } = "";
+
+    /// <summary>
+    /// Texto con cambios sin guardar, solo al cerrar la aplicación: así salir no obliga a guardar ni pierde nada.
+    /// null si la pestaña no tenía cambios (se vuelve a leer su archivo).
+    /// </summary>
+    public string? Text { get; set; }
+
     public bool Pinned { get; set; }
     public string? Database { get; set; }
 
@@ -20,6 +28,9 @@ public class SessionTab
 public static class SessionStore
 {
     private static readonly string FilePath = System.IO.Path.Combine(App.DataFolder, "sessions.json");
+
+    /// <summary>Sesión de las pestañas sin conexión: se restauran al arrancar, antes de conectar a nada.</summary>
+    public const string OfflineKey = "(sin conexión)";
 
     private static Dictionary<string, List<SessionTab>> LoadAll()
     {

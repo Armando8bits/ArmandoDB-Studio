@@ -80,6 +80,61 @@ public class EditorMenuTests
 public class MainWindowTests
 {
     [Fact]
+    public void Salir_no_pide_guardar_y_los_cambios_vuelven_al_abrir_otra_vez() => Ui.Run(async () =>
+    {
+        using var db = new SqliteDb();
+        using var folder = new TempFolder();
+        // Nombre propio para no mezclar su sesión con la de otras pruebas.
+        var profile = new ConnectionProfile { Kind = DbKind.Sqlite, FilePath = db.Profile.FilePath, Database = "main", Alias = "salir-" + Guid.NewGuid().ToString("N")[..8] };
+        string edited = folder.File("editado.sql"), clean = folder.File("intacto.sql");
+        File.WriteAllText(edited, "SELECT 'en disco';");
+        File.WriteAllText(clean, "SELECT 'sin tocar';");
+
+        var before = new MainWindowHarness();
+        before.AddConnection(profile, "main");
+        var untitled = (QueryTab)before.Call("AddTab", profile, "main", null)!;
+        untitled.SqlEditor.Document.Insert(0, "SELECT 'nunca guardada';");
+        var changed = (QueryTab)before.Call("AddTab", profile, "main", null)!;
+        changed.LoadFile(edited);
+        changed.SqlEditor.Document.Insert(0, "-- cambio sin guardar\n");
+        var unchanged = (QueryTab)before.Call("AddTab", profile, "main", null)!;
+        unchanged.LoadFile(clean);
+        var offline = (QueryTab)before.Call("AddTab", ConnectionProfile.Offline, null, null)!;
+        offline.SqlEditor.Document.Insert(0, "SELECT 'sin conexión';");
+        before.Call("AddTab", profile, "main", null);   // una consulta vacía: no hay nada que conservar
+
+        // Salir: sin preguntas (una pregunta dejaría la prueba esperando) y sin cancelar el cierre.
+        var closing = new System.ComponentModel.CancelEventArgs();
+        before.Call("Window_Closing", null, closing);
+        Assert.False(closing.Cancel);
+        Assert.Empty(before.Tabs);
+        Assert.Equal("SELECT 'en disco';", File.ReadAllText(edited));   // no se guardó nada en los archivos
+
+        // Al volver: al conectar vuelven las pestañas de esa conexión, con sus cambios aún pendientes de guardar.
+        var after = new MainWindowHarness();
+        after.AddConnection(profile, "main");
+        Assert.True((bool)after.Call("RestoreSession", profile, "main", null)!);
+        var restored = after.Tabs;
+        Assert.Equal(3, restored.Count);
+        Assert.Equal(("SELECT 'nunca guardada';", true, (string?)null), (restored[0].SqlEditor.Text, restored[0].IsDirty, restored[0].FilePath));
+        Assert.Equal(("-- cambio sin guardar\nSELECT 'en disco';", true, edited), (restored[1].SqlEditor.Text, restored[1].IsDirty, restored[1].FilePath));
+        Assert.Equal(("SELECT 'sin tocar';", false, clean), (restored[2].SqlEditor.Text, restored[2].IsDirty, restored[2].FilePath));
+
+        // Guardar la que tenía archivo lo escribe en ese archivo.
+        restored[1].SaveFile(restored[1].FilePath!);
+        Assert.Equal("-- cambio sin guardar\nSELECT 'en disco';", File.ReadAllText(edited));
+
+        // Las que estaban sin conexión vuelven al arrancar, y solo una vez.
+        after.Call("RestoreOfflineSession");
+        var back = Assert.Single(after.Tabs, t => t.IsOffline);
+        Assert.Equal(("SELECT 'sin conexión';", true), (back.SqlEditor.Text, back.IsDirty));
+        after.Call("RestoreOfflineSession");
+        Assert.Single(after.Tabs, t => t.IsOffline);
+
+        foreach (var tab in after.Tabs) tab.Close();
+    });
+
+    [Fact]
     public void Desconectar_no_cierra_los_scripts_los_deja_sin_conexion() => Ui.Run(async () =>
     {
         using var db = new SqliteDb();

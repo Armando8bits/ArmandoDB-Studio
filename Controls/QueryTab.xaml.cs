@@ -506,6 +506,30 @@ public partial class QueryTab : UserControl
         Script.SetDirty(false);
     }
 
+    /// <summary>
+    /// Vuelve a poner el texto con cambios sin guardar que tenía la pestaña al salir de la aplicación. Queda
+    /// pendiente de guardar, como estaba; si tenía archivo, se guardará en él y con su codificación.
+    /// </summary>
+    public void RestoreUnsaved(string? path, string text)
+    {
+        if (path != null && File.Exists(path))
+        {
+            try
+            {
+                TextFiles.Read(path, out var encoding);
+                Script.Encoding = encoding;
+            }
+            catch
+            {
+                // Sin poder leer el archivo se guarda en UTF-8, la codificación por defecto.
+            }
+        }
+        Editor.Text = text;
+        Editor.Document.UndoStack.ClearAll();
+        Script.FilePath = path;
+        Script.SetDirty(true);
+    }
+
     public void SaveFile(string path)
     {
         // Si el texto ya no cabe en la codificación original (se añadió, p. ej., un emoji a un archivo ANSI), UTF-8.
