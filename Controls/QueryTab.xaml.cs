@@ -1,4 +1,4 @@
-using System.ComponentModel;
+﻿using System.ComponentModel;
 using System.Diagnostics;
 using System.Globalization;
 using System.IO;
@@ -146,6 +146,13 @@ public partial class QueryTab : UserControl
         script.Changed += Script_Changed;
 
         UpdateResultsPaneButtons();
+        // El reparto entre editor y resultados de la última vez que se ajustó; al ajustarlo, se recuerda para las nuevas.
+        ApplyEditorShare(AppSettings.Current.EditorShare);
+        ResultsSplitter.DragCompleted += (_, _) =>
+        {
+            AppSettings.Current.EditorShare = Math.Round(EditorShare, 3);
+            try { AppSettings.Current.Save(); } catch { }
+        };
         // Al pasar a otra pestaña del panel (a mano o porque llegó un resultado), un panel minimizado se despliega.
         // La comprobación descarta los cambios de selección de las cuadrículas de dentro, que también llegan aquí.
         ResultTabs.SelectionChanged += (_, e) => { if (ReferenceEquals(e.OriginalSource, ResultTabs)) RevealResults(); };
@@ -191,6 +198,26 @@ public partial class QueryTab : UserControl
             if (e.Key == Key.Tab && Keyboard.Modifiers == ModifierKeys.None && _completion == null
                 && AppSettings.Current.SnippetsEnabled && TryExpandSnippet())
                 e.Handled = true;
+        };
+        // Flecha abajo en la última línea lleva al final del texto, y flecha arriba en la primera, al principio,
+        // como en la mayoría de editores. Con Mayús, además, selecciona hasta ahí.
+        Editor.TextArea.PreviewKeyDown += (_, e) =>
+        {
+            if (_completion != null || e.Key is not (Key.Down or Key.Up)) return;
+            var modifiers = Keyboard.Modifiers;
+            if (modifiers is not (ModifierKeys.None or ModifierKeys.Shift)) return;
+            bool select = modifiers == ModifierKeys.Shift;
+            int line = Editor.TextArea.Caret.Line;
+            if (e.Key == Key.Down && line == Editor.Document.LineCount)
+            {
+                e.Handled = true;
+                (select ? System.Windows.Documents.EditingCommands.SelectToDocumentEnd : System.Windows.Documents.EditingCommands.MoveToDocumentEnd).Execute(null, Editor.TextArea);
+            }
+            else if (e.Key == Key.Up && line == 1)
+            {
+                e.Handled = true;
+                (select ? System.Windows.Documents.EditingCommands.SelectToDocumentStart : System.Windows.Documents.EditingCommands.MoveToDocumentStart).Execute(null, Editor.TextArea);
+            }
         };
         Editor.TextArea.TextEntering += (_, e) =>
         {
@@ -685,6 +712,31 @@ public partial class QueryTab : UserControl
         if (state != ResultsPaneState.Maximized) FocusEditor();
     }
 
+    /// <summary>
+    /// Parte del alto para el editor (0,1 a 0,9; el resto es de los resultados), según el reparto en el estado
+    /// normal del panel aunque ahora esté minimizado o maximizado.
+    /// </summary>
+    public double EditorShare
+    {
+        get
+        {
+            var (editor, results) = ResultsPane == ResultsPaneState.Normal ? (EditorRow.Height, ResultsRow.Height) : (_editorHeight, _resultsHeight);
+            // Ya dibujada y en su estado normal, lo fiable es lo que mide cada parte.
+            if (ResultsPane == ResultsPaneState.Normal && EditorRow.ActualHeight + ResultsRow.ActualHeight > 0)
+                return EditorRow.ActualHeight / (EditorRow.ActualHeight + ResultsRow.ActualHeight);
+            return editor.Value + results.Value > 0 ? editor.Value / (editor.Value + results.Value) : 0.5;
+        }
+    }
+
+    /// <summary>Reparte el alto entre editor y resultados (en el estado normal del panel).</summary>
+    public void ApplyEditorShare(double share)
+    {
+        share = Math.Clamp(double.IsFinite(share) ? share : 0.5, 0.1, 0.9);
+        var (editor, results) = (new GridLength(share, GridUnitType.Star), new GridLength(1 - share, GridUnitType.Star));
+        if (ResultsPane == ResultsPaneState.Normal) (EditorRow.Height, ResultsRow.Height) = (editor, results);
+        else (_editorHeight, _resultsHeight) = (editor, results);
+    }
+
     /// <summary>Minimiza el panel; si ya lo estaba, lo devuelve a su tamaño.</summary>
     public void ToggleMinimizeResults() =>
         SetResultsPane(ResultsPane == ResultsPaneState.Minimized ? ResultsPaneState.Normal : ResultsPaneState.Minimized);
@@ -727,15 +779,21 @@ public partial class QueryTab : UserControl
         return answer == MessageBoxResult.Yes;
     }
 
-    /// <summary>
-    /// Sentencias de la selección si la hay; si no, de todo el contenido. Devuelve null (y lo explica en
-    /// la pestaña indicada) cuando no hay nada que ejecutar.
-    /// </summary>
-    private (List<SqlStatement> Statements, int LineOffset)? ScriptToRun(TextEditor emptyMessageView, int emptyMessageTab)
+    /// <summary>Lo que se va a ejecutar: el tramo indicado (Ctrl+Intro), la selección o todo el contenido.</summary>
+    private (string Sql, int Start) TextToRun((int Start, int Length)? range)
     {
-        bool hasSelection = Editor.SelectionLength > 0;
-        string sql = hasSelection ? Editor.SelectedText : Editor.Text;
-        int lineOffset = hasSelection ? Editor.Document.GetLineByOffset(Editor.SelectionStart).LineNumber - 1 : 0;
+        if (range is { } given) return (Editor.Document.GetText(given.Start, given.Length), given.Start);
+        return Editor.SelectionLength > 0 ? (Editor.SelectedText, Editor.SelectionStart) : (Editor.Text, 0);
+    }
+
+    /// <summary>
+    /// Sentencias del tramo indicado, de la selección si la hay, o de todo el contenido. Devuelve null (y lo
+    /// explica en la pestaña indicada) cuando no hay nada que ejecutar.
+    /// </summary>
+    private (List<SqlStatement> Statements, int LineOffset)? ScriptToRun(TextEditor emptyMessageView, int emptyMessageTab, (int Start, int Length)? range = null)
+    {
+        var (sql, start) = TextToRun(range);
+        int lineOffset = start > 0 ? Editor.Document.GetLineByOffset(start).LineNumber - 1 : 0;
 
         var statements = SqlSplitter.Split(sql, Profile.Kind);
         if (statements.Count > 0) return (statements, lineOffset);
@@ -747,12 +805,85 @@ public partial class QueryTab : UserControl
         return null;
     }
 
-    /// <summary>Ejecuta la selección si la hay; si no, el contenido completo de la pestaña.</summary>
-    public async Task ExecuteAsync()
+    /// <summary>
+    /// Ctrl+Intro: con algo seleccionado, la selección; si no, solo la sentencia donde está el cursor (delimitada
+    /// por ';', GO o líneas en blanco). Se resalta mientras se ejecuta, sin tocar la selección ni el cursor.
+    /// </summary>
+    public async Task ExecuteCurrentStatementAsync()
+    {
+        if (IsRunning) return;
+        if (Editor.SelectionLength > 0 || IsOffline)
+        {
+            await ExecuteAsync();
+            return;
+        }
+        if (SqlSplitter.StatementAt(Editor.Text, Editor.CaretOffset, Profile.Kind) is not { } range)
+        {
+            ScriptToRun(Messages, MessagesTab, (0, 0));   // explica que no hay nada que ejecutar
+            RevealResults();
+            return;
+        }
+
+        _highlighter ??= new StatementHighlighter(Editor.TextArea.TextView);
+        _highlighter.Show(Editor.Document, range.Start, range.Length);
+        var shown = Stopwatch.StartNew();
+        try
+        {
+            await ExecuteAsync(range);
+        }
+        finally
+        {
+            // Que se llegue a ver aunque la consulta sea instantánea.
+            if (shown.ElapsedMilliseconds < 800) await Task.Delay(800 - (int)shown.ElapsedMilliseconds);
+            _highlighter.Hide();
+        }
+    }
+
+    private StatementHighlighter? _highlighter;
+
+    // ---------- Cronómetro de la ejecución en curso ----------
+
+    private readonly System.Windows.Threading.DispatcherTimer _clock = new() { Interval = TimeSpan.FromMilliseconds(500) };
+    private Stopwatch? _runWatch;
+
+    /// <summary>Duración de la última ejecución o plan, en segundos (para avisar de las largas al terminar).</summary>
+    public double LastRunSeconds { get; private set; }
+
+    /// <summary>La última ejecución o plan terminó con errores (no cuenta si se canceló).</summary>
+    public bool LastRunFailed { get; private set; }
+
+    /// <summary>Mientras se ejecuta, la barra de estado muestra el tiempo que lleva, cada medio segundo.</summary>
+    private void StartClock()
+    {
+        _runWatch = Stopwatch.StartNew();
+        TimeText = "00:00:00";
+        if (_clock.Tag == null)
+        {
+            _clock.Tag = this;   // el aviso se engancha una sola vez
+            _clock.Tick += (_, _) =>
+            {
+                if (_runWatch == null) return;
+                TimeText = _runWatch.Elapsed.ToString(@"hh\:mm\:ss");
+                StateChanged?.Invoke(this);
+            };
+        }
+        _clock.Start();
+    }
+
+    private void StopClock(TimeSpan elapsed, bool failed)
+    {
+        _clock.Stop();
+        _runWatch = null;
+        LastRunSeconds = elapsed.TotalSeconds;
+        LastRunFailed = failed;
+    }
+
+    /// <summary>Ejecuta el tramo indicado; sin él, la selección si la hay o, si no, el contenido completo de la pestaña.</summary>
+    public async Task ExecuteAsync((int Start, int Length)? range = null)
     {
         if (IsRunning) return;
         if (IsOffline) { ReportNotConnected("ejecutar la consulta"); return; }
-        if (ScriptToRun(Messages, MessagesTab) is not { } script) return;
+        if (ScriptToRun(Messages, MessagesTab, range) is not { } script) return;
         var (statements, lineOffset) = script;
 
         var settings = AppSettings.Current;
@@ -771,6 +902,7 @@ public partial class QueryTab : UserControl
         _cts = new CancellationTokenSource();
         var token = _cts.Token;
         IsRunning = true;
+        StartClock();
         StatusText = "Ejecutando consulta...";
         RowsText = "";
         RowCount = null;
@@ -781,8 +913,8 @@ public partial class QueryTab : UserControl
         var log = new StringBuilder();
         bool failed = false, cancelled = false, opened = false, transportFailed = false;
         string? database = CurrentDatabase;
-        // Para el historial: lo que se ejecuta (la selección o todo), dónde y el primer error.
-        string executed = Editor.SelectionLength > 0 ? Editor.SelectedText : Editor.Text;
+        // Para el historial: lo que se ejecuta (el tramo, la selección o todo), dónde y el primer error.
+        string executed = TextToRun(range).Sql;
         string? startDatabase = database, firstError = null;
         var watch = Stopwatch.StartNew();
 
@@ -874,6 +1006,7 @@ public partial class QueryTab : UserControl
         CurrentDatabase = database;
         // Si cambió la estructura, el autocompletado vuelve a leer tablas y columnas.
         if (statements.Any(s => StructureChange.IsMatch(s.Text))) SchemaCache.Invalidate(Profile);
+        StopClock(watch.Elapsed, failed && !cancelled);
         IsRunning = false;
         StatusText = cancelled ? "Consulta cancelada."
             : failed ? "Consulta finalizada con errores."
@@ -908,6 +1041,7 @@ public partial class QueryTab : UserControl
         _cts = new CancellationTokenSource();
         var token = _cts.Token;
         IsRunning = true;
+        StartClock();
         StatusText = "Generando el plan de ejecución...";
         RowsText = "";
         RowCount = null;
@@ -991,6 +1125,7 @@ public partial class QueryTab : UserControl
         }
 
         CurrentDatabase = database;
+        StopClock(watch.Elapsed, failed && !cancelled);
         IsRunning = false;
         StatusText = cancelled ? "Plan de ejecución cancelado."
             : failed ? "Plan de ejecución generado con errores."

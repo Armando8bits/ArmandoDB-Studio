@@ -46,6 +46,8 @@
             </MenuItem>
             <MenuItem Header="_Consulta">
                 <MenuItem x:Name="ExecuteMenuItem" Header="_Ejecutar" InputGestureText="Ctrl+E / F5" Click="Execute_Click"/>
+                <MenuItem x:Name="ExecuteStatementMenuItem" Header="Ejecutar la _sentencia actual" InputGestureText="Ctrl+Intro" Click="ExecuteStatement_Click"
+                          ToolTip="Solo la sentencia donde está el cursor (hasta ; o línea en blanco), o la selección si la hay"/>
                 <MenuItem x:Name="CancelMenuItem" Header="_Cancelar ejecución" InputGestureText="Alt+Pausa" Click="Cancel_Click" IsEnabled="False"/>
                 <MenuItem x:Name="ExplainMenuItem" Header="Mostrar el _plan de ejecución" InputGestureText="Ctrl+L" Click="Explain_Click"/>
                 <Separator/>

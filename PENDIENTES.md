@@ -1,4 +1,4 @@
-# Pendientes de ArmandoDB Studio
+﻿# Pendientes de ArmandoDB Studio
 
 Lista de lo que queda por hacer, por probar o por decidir. Estado a 6 de octubre de 2026, rama `sysbase`.
 
@@ -67,6 +67,9 @@ La referencia de uso está en `CLI.md`.
 
 - [ ] Vistas duplicadas, pestañas sin conexión, "Abrir reciente", "Guardar todo" y "Cerrar todas".
 - [ ] Salir sin guardar y volver: que las pestañas con cambios vuelvan al conectar, y las sin conexión al arrancar.
+- [ ] Ctrl+Intro: el resaltado de la sentencia mientras se ejecuta. Limitación conocida: una línea en blanco dentro de una cadena o de un comentario de bloque corta la sentencia; y en SQL Server, un `DECLARE` separado por una línea en blanco de la consulta que usa la variable queda fuera.
+- [ ] Consultas largas: el parpadeo del botón en la barra de tareas y el icono en rojo si falla (solo con la ventana en segundo plano y más de 10 s).
+- [ ] Disposición: tamaño y posición de la ventana con varios monitores, ancho del explorador y reparto editor/resultados al volver a abrir.
 - [ ] Ventanas de historial y de búsqueda: abrir un resultado con doble clic, filtros y atajos (Ctrl+H, Ctrl+Mayús+B; Reemplazar pasó a Ctrl+Mayús+H).
 
 - [ ] Atajos: Alt+flechas, Alt+Intro, Ctrl+R y Ctrl+Mayús+R.

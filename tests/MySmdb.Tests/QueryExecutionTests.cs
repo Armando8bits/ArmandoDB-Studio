@@ -30,6 +30,52 @@ public class QueryExecutionTests
     });
 
     [Fact]
+    public void Ctrl_Intro_ejecuta_solo_la_sentencia_del_cursor_sin_tocar_la_seleccion() => Ui.Run(async () =>
+    {
+        using var db = new SqliteDb();
+        await db.RunAsync("CREATE TABLE t (id INTEGER PRIMARY KEY); INSERT INTO t VALUES (1), (2), (3);");
+        var tab = new QueryTab(db.Profile, "main", "Consulta1.sql");
+        tab.SetText("SELECT 1 AS uno;\n\nSELECT * FROM t\nWHERE id >= 2\n\nSELECT 'tres';");
+        int caret = tab.SqlEditor.Text.IndexOf("WHERE", StringComparison.Ordinal) + 3;
+        tab.SqlEditor.CaretOffset = caret;
+
+        await tab.ExecuteCurrentStatementAsync();
+
+        Assert.Equal(("Consulta ejecutada correctamente.", 2), (tab.StatusText, tab.RowCount));   // solo las filas 2 y 3 de t
+        Assert.Equal((caret, 0), (tab.SqlEditor.CaretOffset, tab.SqlEditor.SelectionLength));
+
+        // Con algo seleccionado, se ejecuta la selección (como Ctrl+E).
+        tab.SqlEditor.Select(0, "SELECT 1 AS uno".Length);
+        await tab.ExecuteCurrentStatementAsync();
+        Assert.Equal(1, tab.RowCount);
+        tab.Close();
+    });
+
+    [Fact]
+    public void Mientras_se_ejecuta_la_barra_de_estado_muestra_el_tiempo_que_lleva() => Ui.Run(async () =>
+    {
+        using var db = new SqliteDb();
+        var tab = new QueryTab(db.Profile, "main", "Consulta1.sql");
+        // Una consulta que tarda: contar hasta muchos millones sin devolver filas.
+        tab.SetText("WITH RECURSIVE c(x) AS (SELECT 1 UNION ALL SELECT x + 1 FROM c WHERE x < 500000000) SELECT COUNT(*) FROM c;");
+        var times = new List<string>();
+        tab.StateChanged += t => { if (t.IsRunning) times.Add(t.TimeText); };
+
+        var running = tab.ExecuteAsync();
+        await Task.Delay(1800);
+        Assert.True(tab.IsRunning);
+        tab.Cancel();
+        await running;
+
+        // Mientras corría, el tiempo avanzó (00:00:00, 00:00:01...), sin esperar a que terminara.
+        Assert.Contains(times, t => t.StartsWith("00:00:01", StringComparison.Ordinal));
+        Assert.Equal("Consulta cancelada.", tab.StatusText);
+        Assert.True(tab.LastRunSeconds >= 1.5);
+        Assert.False(tab.LastRunFailed);   // cancelar no cuenta como fallo
+        tab.Close();
+    });
+
+    [Fact]
     public void Una_consulta_con_error_termina_y_lo_indica() => Ui.Run(async () =>
     {
         using var db = new SqliteDb();

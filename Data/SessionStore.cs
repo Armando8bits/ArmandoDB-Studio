@@ -1,4 +1,4 @@
-using System.IO;
+﻿using System.IO;
 using System.Text.Json;
 
 namespace MySmdb;
@@ -15,6 +15,13 @@ public class SessionTab
     public string? Text { get; set; }
 
     public bool Pinned { get; set; }
+
+    /// <summary>Panel de resultados: "Normal", "Minimized" o "Maximized".</summary>
+    public string? ResultsPane { get; set; }
+
+    /// <summary>Parte del alto para el editor (el resto, para los resultados).</summary>
+    public double? EditorShare { get; set; }
+
     public string? Database { get; set; }
 
     /// <summary>Grupo de la vista dividida: 0 el primero, 1 el segundo.</summary>

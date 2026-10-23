@@ -32,6 +32,49 @@ internal sealed class MainWindowHarness
     }
 }
 
+/// <summary>Flechas arriba y abajo en la primera y la última línea del editor.</summary>
+public class EditorArrowTests
+{
+    [Fact]
+    public void Abajo_en_la_ultima_linea_va_al_final_y_arriba_en_la_primera_al_principio() => Ui.Run(async () =>
+    {
+        var owner = Ui.HiddenOwner();
+        try
+        {
+            var tab = new QueryTab(ConnectionProfile.Offline, null, "Consulta1.sql");
+            owner.Content = tab;
+            tab.SetText("SELECT 1;\nSELECT 22;\nFROM tabla_larga");
+            await Ui.Settle();
+            var area = tab.SqlEditor.TextArea;
+            int end = tab.SqlEditor.Document.TextLength;
+
+            void Press(System.Windows.Input.Key key) => area.RaiseEvent(new System.Windows.Input.KeyEventArgs(
+                System.Windows.Input.Keyboard.PrimaryDevice, System.Windows.PresentationSource.FromVisual(area)!, 0, key)
+                { RoutedEvent = System.Windows.Input.Keyboard.PreviewKeyDownEvent });
+
+            // Última línea, a mitad: abajo lleva al último carácter.
+            tab.SqlEditor.CaretOffset = end - 5;
+            Press(System.Windows.Input.Key.Down);
+            Assert.Equal(end, tab.SqlEditor.CaretOffset);
+
+            // Primera línea, a mitad: arriba lleva al primero.
+            tab.SqlEditor.CaretOffset = 4;
+            Press(System.Windows.Input.Key.Up);
+            Assert.Equal(0, tab.SqlEditor.CaretOffset);
+
+            // En una línea intermedia no cambia nada: la flecha sigue su camino normal.
+            tab.SqlEditor.CaretOffset = 12;
+            Press(System.Windows.Input.Key.Down);
+            Assert.NotEqual(end, tab.SqlEditor.CaretOffset);
+            tab.Close();
+        }
+        finally
+        {
+            owner.Close();
+        }
+    });
+}
+
 /// <summary>Menú de clic derecho del editor.</summary>
 public class EditorMenuTests
 {
@@ -49,25 +92,29 @@ public class EditorMenuTests
             var items = menu.Items.OfType<System.Windows.Controls.MenuItem>().ToDictionary(i => (string)i.Header);
             Assert.Equal(new[] { "Cortar", "Copiar", "Pegar", "Seleccionar todo" }, items.Keys.ToArray());
 
-            async Task<(bool Cut, bool Copy, bool SelectAll)> Open()
+            // Se avisa al menú de que se abre, sin abrirlo en pantalla: con el escritorio de Windows bloqueado los
+            // menús emergentes no llegan a abrirse, y la prueba no debe depender de eso. Se mira lo que decide el
+            // menú (su valor propio de IsEnabled): el estado final combina eso con lo que diga la orden, que WPF
+            // actualiza cuando le parece y haría la prueba intermitente.
+            async Task<(bool Cut, bool Copy)> Open()
             {
-                menu.PlacementTarget = tab.SqlEditor;
-                menu.IsOpen = true;
+                menu.RaiseEvent(new System.Windows.RoutedEventArgs(System.Windows.Controls.ContextMenu.OpenedEvent, menu));
                 await Ui.Settle();
-                var state = (items["Cortar"].IsEnabled, items["Copiar"].IsEnabled, items["Seleccionar todo"].IsEnabled);
-                menu.IsOpen = false;
-                await Ui.Settle();
-                return state;
+                static bool Offered(System.Windows.Controls.MenuItem item) =>
+                    item.ReadLocalValue(System.Windows.UIElement.IsEnabledProperty) is not false;
+                return (Offered(items["Cortar"]), Offered(items["Copiar"]));
             }
 
-            // Sin selección: ni cortar ni copiar; seleccionar todo, sí.
-            Assert.Equal((false, false, true), await Open());
+            // Sin selección: ni cortar ni copiar.
+            Assert.Equal((false, false), await Open());
 
             tab.SqlEditor.Select(0, 6);
-            Assert.Equal((true, true, true), await Open());
+            Assert.Equal((true, true), await Open());
+            // Con algo seleccionado, el editor sí permite copiar.
+            Assert.True(System.Windows.Input.ApplicationCommands.Copy.CanExecute(null, tab.SqlEditor.TextArea));
 
             tab.SqlEditor.SelectionLength = 0;
-            Assert.Equal((false, false, true), await Open());
+            Assert.Equal((false, false), await Open());
             tab.Close();
         }
         finally

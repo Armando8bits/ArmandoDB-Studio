@@ -16,6 +16,20 @@ public class AppSettings
 
     public bool ShowExplorer { get; set; } = true;
 
+    // ----- Disposición, para que al volver a abrir todo esté como se dejó -----
+
+    /// <summary>Ventana principal sin maximizar: izquierda, arriba, ancho y alto. null: nunca se guardó.</summary>
+    public double[]? WindowBounds { get; set; }
+
+    /// <summary>La ventana principal estaba maximizada al salir (así se abre la primera vez).</summary>
+    public bool WindowMaximized { get; set; } = true;
+
+    /// <summary>Ancho del explorador de objetos.</summary>
+    public double ExplorerWidth { get; set; } = 270;
+
+    /// <summary>Parte del alto de una pestaña nueva para el editor (el resto, para los resultados).</summary>
+    public double EditorShare { get; set; } = 0.5;
+
     /// <summary>"System" (según Windows), "Light" u "Dark".</summary>
     public string Theme { get; set; } = "System";
 

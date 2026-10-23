@@ -237,6 +237,96 @@ public static class SqlSplitter
         return result;
     }
 
+    // ---------- Sentencia actual (Ctrl+Intro) ----------
+
+    // Definiciones de rutinas y triggers: su cuerpo suele tener líneas en blanco, que no la cortan.
+    private static readonly Regex RoutineDefinition = new(
+        @"^\s*(CREATE|ALTER)\s+(OR\s+(REPLACE|ALTER)\s+)?(DEFINER\s*=\s*\S+\s+)?(PROCEDURE|PROC|FUNCTION|TRIGGER|EVENT)\b",
+        RegexOptions.IgnoreCase);
+
+    /// <summary>
+    /// La sentencia donde está el cursor, para ejecutarla sola: la que delimitan ';' (o GO) y además las líneas
+    /// en blanco, como en DBeaver o DataGrip. Si el cursor está entre dos sentencias, la de encima; si no hay, la
+    /// de debajo. Las definiciones de rutinas y triggers no se cortan por líneas en blanco. Devuelve el tramo
+    /// del texto original (posición y longitud), o null si no hay ninguna sentencia.
+    /// Limitación: una línea en blanco dentro de una cadena o de un comentario de bloque también corta.
+    /// </summary>
+    public static (int Start, int Length)? StatementAt(string text, int caret, DbKind kind)
+    {
+        // Se trabaja sin '\r' (los lotes de GO los quitan) y al final se traduce la posición al texto original.
+        var original = new List<int>(text.Length + 1);
+        var plain = new StringBuilder(text.Length);
+        for (int i = 0; i < text.Length; i++)
+        {
+            if (text[i] == '\r' && i + 1 < text.Length && text[i + 1] == '\n') continue;
+            original.Add(i);
+            plain.Append(text[i]);
+        }
+        original.Add(text.Length);
+        string sql = plain.ToString();
+        int position = original.FindIndex(p => p >= Math.Clamp(caret, 0, text.Length));
+
+        // Posición de cada sentencia en el texto: su texto empieza en (o después de) el comienzo de su línea.
+        var lineStarts = new List<int> { 0 };
+        for (int i = 0; i < sql.Length; i++) if (sql[i] == '\n') lineStarts.Add(i + 1);
+        var ranges = new List<(int Start, int End, string Text)>();
+        foreach (var statement in Split(sql, kind))
+        {
+            int from = lineStarts[Math.Clamp(statement.Line - 1, 0, lineStarts.Count - 1)];
+            int start = sql.IndexOf(statement.Text, from, StringComparison.Ordinal);
+            if (start < 0 || ranges.Any(r => r.Start == start)) continue;   // "GO 5" repite el mismo lote
+            ranges.Add((start, start + statement.Text.Length, statement.Text));
+        }
+        if (ranges.Count == 0) return null;
+
+        var chosen = ranges.FirstOrDefault(r => position >= r.Start && position <= r.End);
+        if (chosen.Text == null)
+        {
+            var above = ranges.Where(r => r.End <= position).ToList();
+            chosen = above.Count > 0 ? above[^1] : ranges.First(r => r.Start >= position);
+        }
+
+        int blockStart = chosen.Start, blockEnd = chosen.End;
+        if (!RoutineDefinition.IsMatch(chosen.Text))
+        {
+            // Bloques de líneas sin líneas en blanco dentro de la sentencia; se queda el del cursor (o el de encima).
+            var blocks = new List<(int Start, int End)>();
+            int lineStart = chosen.Start;
+            int? current = null;
+            while (lineStart < chosen.End)
+            {
+                int lineEnd = sql.IndexOf('\n', lineStart);
+                if (lineEnd < 0 || lineEnd > chosen.End) lineEnd = chosen.End;
+                bool blank = sql.AsSpan(lineStart, lineEnd - lineStart).Trim().Length == 0;
+                if (blank && current != null)
+                {
+                    blocks.Add((current.Value, lineStart));
+                    current = null;
+                }
+                else if (!blank && current == null)
+                {
+                    current = lineStart;
+                }
+                lineStart = lineEnd + 1;
+            }
+            if (current != null) blocks.Add((current.Value, chosen.End));
+
+            var block = blocks.FirstOrDefault(b => position >= b.Start && position <= b.End);
+            if (block == default)
+            {
+                var above = blocks.Where(b => b.End <= position).ToList();
+                block = above.Count > 0 ? above[^1] : blocks.FirstOrDefault(b => b.Start >= position);
+            }
+            if (block != default) (blockStart, blockEnd) = (block.Start, block.End);
+        }
+
+        while (blockStart < blockEnd && char.IsWhiteSpace(sql[blockStart])) blockStart++;
+        while (blockEnd > blockStart && char.IsWhiteSpace(sql[blockEnd - 1])) blockEnd--;
+        if (blockEnd <= blockStart) return null;
+        int start0 = original[blockStart], end0 = original[blockEnd - 1] + 1;
+        return (start0, end0 - start0);
+    }
+
     private static bool IsOpenTrigger(string statement) =>
         TriggerStart.IsMatch(statement) && !TriggerEnd.IsMatch(statement);
 

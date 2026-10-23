@@ -1,4 +1,4 @@
-using System.ComponentModel;
+﻿using System.ComponentModel;
 using System.IO;
 using System.Windows;
 using System.Windows.Controls;
@@ -86,6 +86,7 @@ public partial class MainWindow : Window
     public MainWindow()
     {
         InitializeComponent();
+        RestorePlacement();
         _main = new GroupArea { Grid = GroupsGrid, SideBySide = AppSettings.Current.SplitSideBySide };
         _areas.Add(_main);
         _activeGroup = CreateGroup(_main);
@@ -112,6 +113,7 @@ public partial class MainWindow : Window
         UndoButton.Content = ExplorerIcons.Create(ExplorerIcon.Undo);
         RedoButton.Content = ExplorerIcons.Create(ExplorerIcon.Redo);
         ExecuteMenuItem.Icon = ExplorerIcons.Create(ExplorerIcon.Execute);
+        ExecuteStatementMenuItem.Icon = ExplorerIcons.Create(ExplorerIcon.Execute);
         ExplainMenuItem.Icon = ExplorerIcons.Create(ExplorerIcon.Plan);
         CancelMenuItem.Icon = ExplorerIcons.Create(ExplorerIcon.Cancel);
         DiagramMenuItem.Icon = ExplorerIcons.Create(ExplorerIcon.Diagram);
@@ -130,6 +132,13 @@ public partial class MainWindow : Window
         ConfirmDangerousItem.IsChecked = AppSettings.Current.ConfirmDangerous;
         ConfirmProductionItem.IsChecked = AppSettings.Current.ConfirmProductionWrites;
         Theme.Changed += Theme_Changed;
+        // Al volver a la aplicación se da por visto el aviso de una consulta larga que falló.
+        Activated += (_, _) =>
+        {
+            if (!_failedUnseen) return;
+            _failedUnseen = false;
+            UpdateTaskbarProgress();
+        };
         Closed += (_, _) => Theme.Changed -= Theme_Changed;
     }
 
@@ -166,6 +175,33 @@ public partial class MainWindow : Window
         SetExplorerVisible(show);
         AppSettings.Current.ShowExplorer = show;
         try { AppSettings.Current.Save(); } catch { }
+    }
+
+    /// <summary>Tamaño, posición y ancho del explorador como se dejaron al salir (si siguen cabiendo en pantalla).</summary>
+    private void RestorePlacement()
+    {
+        var settings = AppSettings.Current;
+        var screen = new Rect(SystemParameters.VirtualScreenLeft, SystemParameters.VirtualScreenTop,
+            SystemParameters.VirtualScreenWidth, SystemParameters.VirtualScreenHeight);
+        if (WindowPlacement.Fit(settings.WindowBounds, screen) is { } bounds)
+        {
+            WindowStartupLocation = WindowStartupLocation.Manual;
+            (Left, Top, Width, Height) = (bounds.Left, bounds.Top, bounds.Width, bounds.Height);
+        }
+        WindowState = settings.WindowMaximized ? WindowState.Maximized : WindowState.Normal;
+        _explorerWidth = new GridLength(Math.Clamp(settings.ExplorerWidth, 80, 1200));
+    }
+
+    /// <summary>Al salir: tamaño y posición (los de sin maximizar, aunque esté maximizada) y ancho del explorador.</summary>
+    private void SavePlacement()
+    {
+        var settings = AppSettings.Current;
+        var bounds = WindowState == WindowState.Normal ? new Rect(Left, Top, Width, Height) : RestoreBounds;
+        if (!bounds.IsEmpty && bounds.Width > 0) settings.WindowBounds = new[] { bounds.Left, bounds.Top, bounds.Width, bounds.Height };
+        settings.WindowMaximized = WindowState == WindowState.Maximized;
+        double explorer = ExplorerPanel.Visibility == Visibility.Visible ? ExplorerColumn.ActualWidth : _explorerWidth.Value;
+        if (explorer > 0) settings.ExplorerWidth = explorer;
+        try { settings.Save(); } catch { }
     }
 
     private void SetExplorerVisible(bool show)
@@ -245,6 +281,12 @@ public partial class MainWindow : Window
         {
             e.Handled = true;
             await ExecuteCurrentAsync();
+        }
+        else if (modifiers == ModifierKeys.Control && e.Key is Key.Enter or Key.Return
+                 && Keyboard.FocusedElement is ICSharpCode.AvalonEdit.Editing.TextArea)   // en otros controles, Ctrl+Intro es suyo
+        {
+            e.Handled = true;
+            await ExecuteCurrentStatementAsync();
         }
         else if (modifiers == ModifierKeys.Control && e.Key == Key.N)
         {
@@ -458,6 +500,15 @@ public partial class MainWindow : Window
             await tab.ExecuteAsync();
     }
 
+    /// <summary>Ctrl+Intro: la sentencia donde está el cursor (o la selección).</summary>
+    private async Task ExecuteCurrentStatementAsync()
+    {
+        if (Current is { } tab && await EnsureTabConnectedAsync(tab, "ejecutar la consulta"))
+            await tab.ExecuteCurrentStatementAsync();
+    }
+
+    private void ExecuteStatement_Click(object sender, RoutedEventArgs e) => ExecuteCurrentStatementAsync().Watch("Ejecutar la sentencia actual");
+
     private async Task ExplainCurrentAsync()
     {
         if (Current is { } tab && await EnsureTabConnectedAsync(tab, "obtener el plan de ejecución"))
@@ -525,6 +576,7 @@ public partial class MainWindow : Window
     private void Shortcuts_Click(object sender, RoutedEventArgs e) =>
         MessageBox.Show(this,
             "Ctrl+E / F5\t\tEjecutar la selección o todo\n" +
+            "Ctrl+Intro\t\tEjecutar la sentencia donde está el cursor\n" +
             "Ctrl+L\t\t\tPlan de ejecución\n" +
             "Alt+Pausa\t\tCancelar la ejecución\n\n" +
             "Ctrl+N / Ctrl+O / Ctrl+S\tNueva consulta / Abrir / Guardar\n" +
@@ -933,6 +985,9 @@ public partial class MainWindow : Window
                         continue;
                     }
                     _tabs[^1].Pinned = saved.Pinned;
+                    // El reparto entre editor y resultados, y el panel minimizado o maximizado, como estaban.
+                    if (saved.EditorShare is { } share) tab.ApplyEditorShare(share);
+                    if (Enum.TryParse<QueryTab.ResultsPaneState>(saved.ResultsPane, out var pane)) tab.SetResultsPane(pane);
                     restored = true;
                 }
                 catch
@@ -973,6 +1028,8 @@ public partial class MainWindow : Window
                 Text = includeUnsaved && t.Tab.IsDirty && t.Tab.HasText ? t.Tab.SqlEditor.Text : null,
                 Pinned = t.Pinned,
                 Database = t.Tab.CurrentDatabase,
+                ResultsPane = t.Tab.ResultsPane.ToString(),
+                EditorShare = Math.Round(t.Tab.EditorShare, 3),
                 // Las pestañas de ventanas flotantes vuelven al primer grupo de la principal al restaurar.
                 Group = Math.Max(0, _main.Groups.IndexOf(t.Group)),
             })
@@ -1800,6 +1857,7 @@ public partial class MainWindow : Window
         }
 
         tab.StateChanged -= Tab_StateChanged;
+        if (_runningTabs.Remove(tab)) UpdateTaskbarProgress();
         tab.Close();
         _tabs.Remove(entry);
         group.Host.Children.Remove(tab);
@@ -1818,6 +1876,7 @@ public partial class MainWindow : Window
     /// </summary>
     private void Window_Closing(object? sender, CancelEventArgs e)
     {
+        if (IsLoaded) SavePlacement();   // una ventana que nunca llegó a mostrarse no tiene disposición que guardar
         SaveSessions(includeUnsaved: true);
         // Cerrar las pestañas al salir no debe vaciar la sesión que se acaba de guardar.
         _suspendSessionSave = true;
@@ -1825,8 +1884,48 @@ public partial class MainWindow : Window
             CloseTab(entry, ask: false);
     }
 
+    // ---------- Aviso al terminar una consulta larga ----------
+
+    /// <summary>Desde esta duración, al terminar se avisa si la ventana no está a la vista.</summary>
+    private const double LongRunSeconds = 10;
+
+    /// <summary>Pestañas que estaban ejecutando, para notar cuándo terminan.</summary>
+    private readonly HashSet<QueryTab> _runningTabs = new();
+
+    /// <summary>Terminó con errores una consulta larga mientras no se miraba: el icono queda en rojo hasta volver.</summary>
+    private bool _failedUnseen;
+
+    private void TrackRun(QueryTab tab)
+    {
+        if (tab.IsRunning)
+        {
+            _runningTabs.Add(tab);
+        }
+        else if (_runningTabs.Remove(tab))
+        {
+            var window = Window.GetWindow(tab) ?? this;
+            if (tab.LastRunSeconds >= LongRunSeconds && !window.IsActive)
+            {
+                TaskbarFlash.Flash(window);
+                if (tab.LastRunFailed) _failedUnseen = true;
+            }
+        }
+        UpdateTaskbarProgress();
+    }
+
+    /// <summary>Icono de la barra de tareas: en movimiento mientras algo se ejecuta; en rojo si falló sin verlo.</summary>
+    private void UpdateTaskbarProgress()
+    {
+        TaskbarItemInfo ??= new System.Windows.Shell.TaskbarItemInfo();
+        TaskbarItemInfo.ProgressState = _runningTabs.Count > 0 ? System.Windows.Shell.TaskbarItemProgressState.Indeterminate
+            : _failedUnseen ? System.Windows.Shell.TaskbarItemProgressState.Error
+            : System.Windows.Shell.TaskbarItemProgressState.None;
+        TaskbarItemInfo.ProgressValue = 1;
+    }
+
     private void Tab_StateChanged(QueryTab tab)
     {
+        TrackRun(tab);
         var entry = _tabs.FirstOrDefault(t => t.Tab == tab);
         if (entry != null)
         {
@@ -1893,7 +1992,7 @@ public partial class MainWindow : Window
         _syncingCombo = false;
 
         // Mientras una consulta está en curso solo se puede cancelar; ejecutar y plan vuelven al terminar.
-        ExecuteButton.IsEnabled = ExplainButton.IsEnabled = ExecuteMenuItem.IsEnabled = ExplainMenuItem.IsEnabled = tab is { IsRunning: false };
+        ExecuteButton.IsEnabled = ExplainButton.IsEnabled = ExecuteMenuItem.IsEnabled = ExecuteStatementMenuItem.IsEnabled = ExplainMenuItem.IsEnabled = tab is { IsRunning: false };
         CancelButton.IsEnabled = CancelMenuItem.IsEnabled = tab is { IsRunning: true };
         DisconnectButton.IsEnabled = DiagramMenuItem.IsEnabled = SearchDatabaseMenuItem.IsEnabled = _databases.Count > 0;
         UpdateGroupMenu();
