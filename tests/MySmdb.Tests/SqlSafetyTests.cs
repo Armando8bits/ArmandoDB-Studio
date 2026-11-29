@@ -8,7 +8,7 @@ public class SqlSafetyTests
     {
         var statements = SqlSplitter.Split(script, kind);
         var toReview = Db.IsTSql(kind) ? statements.SelectMany(SqlSplitter.SplitTSqlForReview).ToList() : statements;
-        return SqlSafety.Review(toReview, 0, production, dangerous, productionWrites);
+        return SqlSafety.Review(toReview, kind, 0,production, dangerous, productionWrites);
     }
 
     [Theory]
@@ -51,6 +51,30 @@ public class SqlSafetyTests
         Assert.Contains("sin WHERE", Assert.Single(Review(sql)));
     }
 
+    [Theory]
+    [InlineData("DELETE FROM cliente # where id = 1")]
+    [InlineData("DELETE FROM cliente\n# where id = 1")]
+    [InlineData("DELETE FROM cliente\n--where id = 1")]
+    [InlineData("UPDATE t SET a = 1 # where id = 2\n;")]
+    public void MySql_un_WHERE_tras_almohadilla_o_dos_guiones_no_cuenta(string sql)
+    {
+        Assert.Contains("sin WHERE", Assert.Single(Review(sql)));
+    }
+
+    [Theory]
+    [InlineData("UPDATE t SET a = 5--1 WHERE id = 2")]                  // 5 - (-1), no es un comentario
+    [InlineData("DELETE FROM t # it's\nWHERE nota = '# no'")]
+    public void MySql_el_WHERE_que_si_es_codigo_vale(string sql)
+    {
+        Assert.Empty(Review(sql));
+    }
+
+    [Fact]
+    public void TSql_la_almohadilla_de_una_tabla_temporal_no_es_un_comentario()
+    {
+        Assert.Empty(Review("delete from #copia where id = 1", DbKind.SqlServer));
+    }
+
     [Fact]
     public void Un_WHERE_real_vale_aunque_haya_cadenas_y_comentarios()
     {
@@ -76,7 +100,7 @@ public class SqlSafetyTests
     public void El_desplazamiento_de_linea_se_suma_cuando_se_ejecuta_una_seleccion()
     {
         var statements = SqlSplitter.Split("DELETE FROM t;", DbKind.MySql);
-        Assert.Contains("Línea 41", Assert.Single(SqlSafety.Review(statements, 40, production: false)));
+        Assert.Contains("Línea 41", Assert.Single(SqlSafety.Review(statements, DbKind.MySql, 40,production: false)));
     }
 
     [Theory]
@@ -199,6 +223,7 @@ public class SqlSafetyTests
     [InlineData("KILL 12")]
     [InlineData("WITH c AS (SELECT 1) DELETE FROM t")]
     [InlineData("SELECT * FROM t INTO OUTFILE '/tmp/x'")]
+    [InlineData("SELECT 1--1 INTO OUTFILE '/tmp/x'")]
     [InlineData("SELECT * FROM t FOR UPDATE")]
     [InlineData("SELECT * FROM t LOCK IN SHARE MODE")]
     [InlineData("LOAD DATA INFILE 'x' INTO TABLE t")]

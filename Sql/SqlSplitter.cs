@@ -127,7 +127,11 @@ public static class SqlSplitter
     /// true: reglas de MySQL (comentarios con '#', DELIMITER, escapes con '\').
     /// false: reglas de SQLite, donde un CREATE TRIGGER lleva ';' dentro y termina en "; END".
     /// </param>
-    public static List<SqlStatement> Split(string sql, bool mysql = true)
+    /// <param name="spaceComments">
+    /// En MySQL, a un comentario "--x" que queda dentro de una sentencia se le añade el espacio que exige el
+    /// servidor. Con false el texto de cada sentencia es literalmente un tramo del original.
+    /// </param>
+    public static List<SqlStatement> Split(string sql, bool mysql = true, bool spaceComments = true)
     {
         var result = new List<SqlStatement>();
         var sb = new StringBuilder();
@@ -186,10 +190,20 @@ public static class SqlSplitter
                 }
             }
 
-            // Comentario de línea: "-- ..." y, solo en MySQL, "# ...". MySQL exige un espacio tras "--".
+            // Comentario de línea: "-- ..." y, solo en MySQL, "# ...". MySQL exige un espacio tras "--", pero al
+            // empezar una línea o entre sentencias "--x" solo puede querer ser un comentario (así lo pinta el editor).
+            // A mitad de línea se respeta la regla del servidor: "5--3" es 5 - (-3).
+            bool dashes = c == '-' && next == '-';
+            bool spaced = dashes && (i + 2 >= sql.Length || char.IsWhiteSpace(sql[i + 2]));
             if ((mysql && c == '#')
-                || (c == '-' && next == '-' && (!mysql || i + 2 >= sql.Length || char.IsWhiteSpace(sql[i + 2]))))
+                || (dashes && (!mysql || spaced || !hasContent || StartsLine(sql, i))))
             {
+                // Dentro de una sentencia el comentario viaja al servidor, que sí necesita el espacio.
+                if (dashes && mysql && !spaced && hasContent && spaceComments)
+                {
+                    Copy(i + 2);
+                    sb.Append(' ');
+                }
                 int eol = sql.IndexOf('\n', i);
                 Copy(eol < 0 ? sql.Length : eol);
                 continue;
@@ -270,7 +284,9 @@ public static class SqlSplitter
         var lineStarts = new List<int> { 0 };
         for (int i = 0; i < sql.Length; i++) if (sql[i] == '\n') lineStarts.Add(i + 1);
         var ranges = new List<(int Start, int End, string Text)>();
-        foreach (var statement in Split(sql, kind))
+        // Aquí se busca cada sentencia en el texto, así que se necesita tal como está escrita.
+        var statements = Db.IsTSql(kind) ? SplitBatches(sql) : Split(sql, mysql: kind == DbKind.MySql, spaceComments: false);
+        foreach (var statement in statements)
         {
             int from = lineStarts[Math.Clamp(statement.Line - 1, 0, lineStarts.Count - 1)];
             int start = sql.IndexOf(statement.Text, from, StringComparison.Ordinal);
@@ -325,6 +341,14 @@ public static class SqlSplitter
         if (blockEnd <= blockStart) return null;
         int start0 = original[blockStart], end0 = original[blockEnd - 1] + 1;
         return (start0, end0 - start0);
+    }
+
+    /// <summary>¿Antes de esa posición solo hay espacios en su línea?</summary>
+    private static bool StartsLine(string sql, int index)
+    {
+        while (--index >= 0 && sql[index] != '\n')
+            if (!char.IsWhiteSpace(sql[index])) return false;
+        return true;
     }
 
     private static bool IsOpenTrigger(string statement) =>

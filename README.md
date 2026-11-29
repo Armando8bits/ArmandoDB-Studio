@@ -13,6 +13,8 @@ If you love hitting **`Ctrl + E`** to instantly execute your selected query (jus
 
 ## Features
 - **SSMS-Style Execution:** Press `Ctrl + E` to run the entire script or just the highlighted selection seamlessly. `Ctrl + Enter` runs only the statement under the cursor (up to `;` or a blank line) and highlights it while it runs.
+- **Safety prompts:** `UPDATE` or `DELETE` without `WHERE`, `DROP` and `TRUNCATE` ask for confirmation before running, and so does any write on connections marked as production.
+- **Forgiving comments on MySQL:** a line starting with `--` is treated as a comment even without the space MySQL requires after it. In the middle of a line the server rule applies, so `5--3` is still a subtraction.
 - **Multi-Engine Support:** Works with **MySQL** (remote VMs, local instances), **SQLite** and **Microsoft SQL Server** (SQL login or Windows authentication, named instances, LocalDB, `GO` batches) databases, plus experimental support for **Sybase ASE**.
 - **Query history:** Every query you run is kept with its connection, duration, row count and result, so you can search it and reopen it later (`Ctrl + H`). The query text is stored unencrypted in the app's data folder on your computer; from the Tools menu you can choose how long it is kept (this session only, 30 days, 90 days by default, or no time limit), turn it off or clear it.
 - **Search the database:** Find a text in table, view, procedure, function and trigger names, in column names and inside the code of views, routines and triggers, and jump to the object's script (`Ctrl + Shift + B`).
@@ -71,6 +73,8 @@ Si te encanta presionar **`Ctrl + E`** para ejecutar al instante tu consulta sel
 
 ## Características
 - **Ejecución estilo SSMS:** Presiona `Ctrl + E` para ejecutar todo el script o únicamente el texto seleccionado sin fricciones. `Ctrl + Intro` ejecuta solo la sentencia donde está el cursor (hasta `;` o una línea en blanco) y la resalta mientras se ejecuta.
+- **Confirmaciones de seguridad:** `UPDATE` o `DELETE` sin `WHERE`, `DROP` y `TRUNCATE` piden confirmación antes de ejecutarse, igual que cualquier escritura en las conexiones marcadas como producción.
+- **Comentarios más tolerantes en MySQL:** una línea que empieza por `--` se trata como comentario aunque falte el espacio que MySQL exige detrás. A mitad de línea vale la regla del servidor, así que `5--3` sigue siendo una resta.
 - **Soporte Multi-motor:** Funciona con bases de datos **MySQL** (en VMs remotas, servidores locales), **SQLite** y **Microsoft SQL Server** (usuario de SQL o autenticación de Windows, instancias con nombre, LocalDB, lotes `GO`), más soporte experimental para **Sybase ASE**.
 - **Historial de consultas:** Cada consulta que ejecutas se guarda con su conexión, duración, filas y resultado, para buscarla y reabrirla después (`Ctrl + H`). El texto de las consultas se guarda sin cifrar en la carpeta de datos de la aplicación, en tu equipo; desde el menú Herramientas se elige cuánto se conserva (solo esta sesión, 30 días, 90 días por defecto o sin límite de tiempo), y se puede desactivar o borrar.
 - **Buscar en la base de datos:** Encuentra un texto en los nombres de tablas, vistas, procedimientos, funciones y triggers, en los nombres de columna y dentro del código de vistas, rutinas y triggers, y salta al script del objeto (`Ctrl + Mayús + B`).

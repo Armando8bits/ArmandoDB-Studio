@@ -799,7 +799,7 @@ public partial class QueryTab : UserControl
         if (statements.Count > 0) return (statements, lineOffset);
 
         emptyMessageView.Text = "No hay ninguna sentencia que ejecutar: el texto está vacío o solo contiene comentarios.\n"
-            + Profile.Kind switch { DbKind.MySql => "En MySQL, '#' y '-- '", DbKind.SqlServer => "En SQL Server, '--'", DbKind.Sybase => "En Sybase, '--'", _ => "En SQLite, '--'" }
+            + Profile.Kind switch { DbKind.MySql => "En MySQL, '#' y '--'",DbKind.SqlServer => "En SQL Server, '--'", DbKind.Sybase => "En Sybase, '--'", _ => "En SQLite, '--'" }
             + " comentan el resto de la línea, y /* ... */ comenta un bloque.";
         ResultTabs.SelectedIndex = emptyMessageTab;
         return null;
@@ -890,7 +890,7 @@ public partial class QueryTab : UserControl
         // En SQL Server y Sybase lo que se ejecuta son lotes; para revisarlos se miran sus sentencias una a una.
         var toReview = !Db.IsTSql(Profile.Kind) ? statements
             : statements.SelectMany(SqlSplitter.SplitTSqlForReview).ToList();
-        var warnings = SqlSafety.Review(toReview, lineOffset, Profile.IsProduction,
+        var warnings = SqlSafety.Review(toReview, Profile.Kind, lineOffset,Profile.IsProduction,
             settings.ConfirmDangerous, settings.ConfirmProductionWrites);
         if (warnings.Count > 0 && !ConfirmDangerous(warnings))
         {

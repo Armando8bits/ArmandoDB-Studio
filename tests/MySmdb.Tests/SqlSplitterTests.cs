@@ -50,10 +50,25 @@ public class SqlSplitterTests
     }
 
     [Fact]
-    public void MySql_dos_guiones_sin_espacio_no_son_comentario()
+    public void MySql_dos_guiones_sin_espacio_a_mitad_de_linea_no_son_comentario()
     {
         // "5--3" es 5 - (-3): MySQL exige un espacio tras "--" para que sea comentario.
         Assert.Equal(new[] { "SELECT 5--3", "SELECT 2" }, Texts("SELECT 5--3;\nSELECT 2;", DbKind.MySql));
+    }
+
+    [Theory]
+    [InlineData("--select * from auth_user;\n\nSELECT 2")]
+    [InlineData("  --select * from auth_user;\nSELECT 2")]
+    [InlineData("SELECT 2; --total")]
+    public void MySql_dos_guiones_sin_espacio_comentan_al_empezar_linea_o_entre_sentencias(string sql)
+    {
+        Assert.Equal(new[] { "SELECT 2" }, Texts(sql, DbKind.MySql));
+    }
+
+    [Fact]
+    public void MySql_a_un_comentario_dentro_de_la_sentencia_se_le_pone_el_espacio()
+    {
+        Assert.Equal(new[] { "SELECT a,\n  -- b; c\n  d\nFROM t" }, Texts("SELECT a,\n  --b; c\n  d\nFROM t;", DbKind.MySql));
     }
 
     [Fact]

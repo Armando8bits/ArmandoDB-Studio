@@ -35,6 +35,12 @@ public class StatementAtTests
     }
 
     [Fact]
+    public void MySql_encuentra_la_sentencia_aunque_tenga_un_comentario_sin_espacio()
+    {
+        Assert.Equal("SELECT a,\n  --b,\n  c FROM t", At("SELECT 1;\nSELECT a,\n  --b,\n  c FR|OM t;"));
+    }
+
+    [Fact]
     public void Un_procedimiento_no_se_corta_por_sus_lineas_en_blanco()
     {
         const string script = "DELIMITER $$\nCREATE PROCEDURE p()\nBEGIN\n  SELECT 1;\n\n  SEL|ECT 2;\nEND$$\nDELIMITER ;\n\nSELECT 3;";

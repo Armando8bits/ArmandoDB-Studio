@@ -12,11 +12,15 @@ public static class SqlSafety
         @"^\s*(INSERT|REPLACE|UPDATE|DELETE|MERGE|ALTER|CREATE|DROP|TRUNCATE|RENAME|GRANT|REVOKE|LOAD|CALL|EXEC|EXECUTE)\b", RegexOptions.IgnoreCase);
 
     // Lo que no es código: cadenas, nombres entre comillas y comentarios. Una palabra WHERE ahí dentro no cuenta.
-    private static readonly Regex NotCode = new(
-        @"'(?:[^'\\]|\\.|'')*'|""(?:[^""\\]|\\.|"""")*""|`[^`]*`|\[[^\]]*\]|--[^\n]*|/\*.*?\*/", RegexOptions.Singleline);
+    private const string QuotedOrBlock = @"'(?:[^'\\]|\\.|'')*'|""(?:[^""\\]|\\.|"""")*""|`[^`]*`|/\*.*?\*/";
+    private static readonly Regex NotCode = new(QuotedOrBlock + @"|\[[^\]]*\]|--[^\n]*", RegexOptions.Singleline);
+    // En MySQL '#' también comenta, y "--" solo si le sigue un espacio ("5--3" es una resta). En T-SQL, en
+    // cambio, '#' es el prefijo de las tablas temporales.
+    private static readonly Regex MySqlNotCode = new(QuotedOrBlock + @"|#[^\n]*|--(?!\S)[^\n]*", RegexOptions.Singleline);
 
     /// <summary>La sentencia sin cadenas ni comentarios, para buscar palabras clave solo en el código.</summary>
-    private static string CodeOnly(string sql) => NotCode.Replace(sql, " ");
+    private static string CodeOnly(string sql, DbKind kind) =>
+        (kind == DbKind.MySql ? MySqlNotCode : NotCode).Replace(sql, " ");
 
     private static readonly Regex With = new(@"^\s*WITH\b", RegexOptions.IgnoreCase);
     // Una expresión de tabla común hasta su paréntesis de apertura: nombre [(columnas)] AS [[NOT] MATERIALIZED] (
@@ -82,7 +86,7 @@ public static class SqlSafety
         var violations = new List<string>();
         foreach (var statement in statements)
         {
-            string code = CodeOnly(statement.Text);
+            string code = CodeOnly(statement.Text, kind);
             string main = MainStatement(code);
             bool reads = (tsql ? TSqlReadStart : ReadStart).IsMatch(main)
                 && (Describes.IsMatch(main) || !WriteAnywhere.IsMatch(code));
@@ -101,14 +105,14 @@ public static class SqlSafety
     /// <paramref name="productionWrites"/>: en producción, cualquier sentencia que pueda modificar datos o estructura
     /// (incluidos CALL y EXEC: un procedimiento almacenado puede hacer cualquier cosa).
     /// </summary>
-    public static List<string> Review(IEnumerable<SqlStatement> statements, int lineOffset, bool production,
+    public static List<string> Review(IEnumerable<SqlStatement> statements, DbKind kind, int lineOffset, bool production,
         bool dangerous = true, bool productionWrites = true)
     {
         var warnings = new List<string>();
         foreach (var statement in statements)
         {
             string text = statement.Text;
-            string code = MainStatement(CodeOnly(text));
+            string code = MainStatement(CodeOnly(text, kind));
             string? reason =
                 dangerous && UpdateOrDelete.IsMatch(code) && !Where.IsMatch(code) ? "sin WHERE: afecta a TODAS las filas"
                 : dangerous && DropOrTruncate.IsMatch(code) ? "elimina objetos o datos de forma irreversible"
