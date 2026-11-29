@@ -57,6 +57,10 @@
                 <MenuItem Header="Mostrar u ocultar el _explorador de objetos" InputGestureText="Ctrl+B" Click="ToggleExplorer_Click"/>
                 <MenuItem Header="Minimi_zar o restaurar el panel de resultados" InputGestureText="Ctrl+R" Click="MinimizeResults_Click"/>
                 <MenuItem Header="Ma_ximizar o restaurar el panel de resultados" InputGestureText="Ctrl+Mayús+R" Click="MaximizeResults_Click"/>
+                <MenuItem x:Name="ShowMenuItem" Header="Barra de men_ú" IsCheckable="True" Click="ShowBars_Click"
+                          ToolTip="Con el menú oculto, pulsa Alt o F10 para mostrarlo"/>
+                <MenuItem x:Name="ShowToolBarItem" Header="Barra de _herramientas" IsCheckable="True" Click="ShowBars_Click"
+                          ToolTip="Incluye el selector de base de datos"/>
                 <Separator/>
                 <MenuItem Header="_Anclar o desanclar pestaña" Click="TogglePin_Click"/>
                 <MenuItem Header="Pestaña _siguiente" InputGestureText="Ctrl+Tab" Click="NextTab_Click"/>
@@ -112,7 +116,7 @@
             </MenuItem>
         </Menu>
 
-        <ToolBarTray DockPanel.Dock="Top">
+        <ToolBarTray DockPanel.Dock="Top" x:Name="MainToolBar">
             <ToolBar>
                 <ToggleButton x:Name="ExplorerToggle" Content="Explorador" IsChecked="True" Click="ToggleExplorer_Click" Padding="6,2"
                               ToolTip="Mostrar u ocultar el explorador de objetos (Ctrl+B)"/>

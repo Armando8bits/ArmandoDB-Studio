@@ -20,7 +20,7 @@ If you love hitting **`Ctrl + E`** to instantly execute your selected query (jus
 - **Search the database:** Find a text in table, view, procedure, function and trigger names, in column names and inside the code of views, routines and triggers, and jump to the object's script (`Ctrl + Shift + B`).
 - **Command line (`armandodb.exe`):** Run a query against any connection saved in the app, SSH tunnel included, and get the result as JSON, CSV or a text table. Made for scripts and AI agents; see [Command line](#command-line) below.
 - **Zero Bloat / Zero Ads:** Open-source, lightweight, no telemetry, no "upgrade to Pro" nags.
-- **Customized UI:** Built by a developer, for developers, focusing purely on productivity and speed.
+- **Customized UI:** Built by a developer, for developers, focusing purely on productivity and speed. The menu bar and the toolbar (which holds the database selector) can be hidden from the `Ventana` (Window) menu; with the menu hidden, press `Alt` or `F10` to bring it up.
 
 ## Command line
 
@@ -80,7 +80,7 @@ Si te encanta presionar **`Ctrl + E`** para ejecutar al instante tu consulta sel
 - **Buscar en la base de datos:** Encuentra un texto en los nombres de tablas, vistas, procedimientos, funciones y triggers, en los nombres de columna y dentro del código de vistas, rutinas y triggers, y salta al script del objeto (`Ctrl + Mayús + B`).
 - **Línea de comandos (`armandodb.exe`):** Ejecuta una consulta contra cualquier conexión guardada en la aplicación, túnel SSH incluido, y devuelve el resultado en JSON, CSV o tabla de texto. Pensado para scripts y agentes de IA; ver [Línea de comandos](#línea-de-comandos) más abajo.
 - **Cero peso innecesario / Cero publicidad:** Código abierto, ligero, sin telemetría ni anuncios de "actualizar a Pro".
-- **Interfaz a medida:** Creado por un desarrollador para desarrolladores, enfocado 100% en la productividad y la velocidad.
+- **Interfaz a medida:** Creado por un desarrollador para desarrolladores, enfocado 100% en la productividad y la velocidad. La barra de menú y la de herramientas (donde está el selector de base de datos) se pueden ocultar desde el menú `Ventana`; con el menú oculto, pulsa `Alt` o `F10` para mostrarlo.
 
 ## Línea de comandos
 

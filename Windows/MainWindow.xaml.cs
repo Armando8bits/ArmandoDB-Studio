@@ -131,6 +131,7 @@ public partial class MainWindow : Window
         AutoCompleteItem.IsChecked = AppSettings.Current.AutoCompleteEnabled;
         ConfirmDangerousItem.IsChecked = AppSettings.Current.ConfirmDangerous;
         ConfirmProductionItem.IsChecked = AppSettings.Current.ConfirmProductionWrites;
+        InitializeBars();
         Theme.Changed += Theme_Changed;
         // Al volver a la aplicación se da por visto el aviso de una consulta larga que falló.
         Activated += (_, _) =>
@@ -276,6 +277,7 @@ public partial class MainWindow : Window
 
     private async void Window_PreviewKeyDown(object sender, KeyEventArgs e)
     {
+        if (HandleHiddenMenuKey(sender, e)) return;
         var modifiers = Keyboard.Modifiers;
         if ((modifiers == ModifierKeys.Control && e.Key == Key.E) || (modifiers == ModifierKeys.None && e.Key == Key.F5))
         {
@@ -592,6 +594,7 @@ public partial class MainWindow : Window
             "Tab\t\t\tExpandir un fragmento (sel, upd, ij...)\n\n" +
             "Ctrl+Mayús+L\t\tFiltrar los resultados\n" +
             "Ctrl+B\t\t\tMostrar u ocultar el explorador\n" +
+            "Alt o F10\t\t\tMostrar el menú si está oculto\n" +
             "Alt+← / →\t\tDividir la vista: la pestaña actual a la izquierda o a la derecha, el resto al otro lado\n" +
             "Alt+↑ / ↓\t\tDividir la vista: la pestaña actual arriba o abajo, el resto al otro lado\n" +
             "Alt+Intro\t\tQuitar la división\n" +

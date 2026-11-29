@@ -16,6 +16,11 @@ public class AppSettings
 
     public bool ShowExplorer { get; set; } = true;
 
+    /// <summary>Barra de menú a la vista; oculta, aparece al pulsar Alt.</summary>
+    public bool ShowMenuBar { get; set; } = true;
+
+    public bool ShowToolBar { get; set; } = true;
+
     // ----- Disposición, para que al volver a abrir todo esté como se dejó -----
 
     /// <summary>Ventana principal sin maximizar: izquierda, arriba, ancho y alto. null: nunca se guardó.</summary>

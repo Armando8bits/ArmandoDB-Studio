@@ -127,6 +127,38 @@ public class EditorMenuTests
 public class MainWindowTests
 {
     [Fact]
+    public void Ocultar_las_barras_se_recuerda_en_la_siguiente_ventana() => Ui.Run(async () =>
+    {
+        var settings = AppSettings.Current;
+        var previous = (settings.ShowMenuBar, settings.ShowToolBar);
+        try
+        {
+            (settings.ShowMenuBar, settings.ShowToolBar) = (true, true);
+            var window = new MainWindowHarness().Window;
+            var menu = (System.Windows.Controls.MenuItem)window.FindName("ShowMenuItem");
+            var toolBar = (System.Windows.Controls.MenuItem)window.FindName("ShowToolBarItem");
+            Assert.Equal((true, true), (menu.IsChecked, toolBar.IsChecked));
+
+            // Desmarcar las dos opciones, como al pulsarlas.
+            menu.IsChecked = toolBar.IsChecked = false;
+            menu.RaiseEvent(new System.Windows.RoutedEventArgs(System.Windows.Controls.MenuItem.ClickEvent, menu));
+            await Ui.Settle();
+
+            Assert.Equal((false, false), (settings.ShowMenuBar, settings.ShowToolBar));
+            foreach (var other in new[] { window, new MainWindowHarness().Window })
+            {
+                Assert.Equal(System.Windows.Visibility.Collapsed, ((System.Windows.UIElement)other.FindName("MainMenu")).Visibility);
+                Assert.Equal(System.Windows.Visibility.Collapsed, ((System.Windows.UIElement)other.FindName("MainToolBar")).Visibility);
+            }
+        }
+        finally
+        {
+            (settings.ShowMenuBar, settings.ShowToolBar) = previous;
+            settings.Save();
+        }
+    });
+
+    [Fact]
     public void Salir_no_pide_guardar_y_los_cambios_vuelven_al_abrir_otra_vez() => Ui.Run(async () =>
     {
         using var db = new SqliteDb();
