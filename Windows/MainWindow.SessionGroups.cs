@@ -326,6 +326,40 @@ public partial class MainWindow
         return swatch;
     }
 
+    /// <summary>Opciones de un grupo, para su etiqueta y para el explorador de grupos.</summary>
+    private ContextMenu BuildGroupMenu(SessionGroup group, Func<TabGroup> pane, Func<Window> owner)
+    {
+        var menu = new ContextMenu();
+        menu.Items.Add(Item("Nueva consulta en el grupo", () => NewQueryInGroup(group, pane())));
+        menu.Items.Add(Item("Cambiar nombre...", () => RenameSessionGroup(group, owner())));
+        var colors = new MenuItem { Header = "Color" };
+        for (int i = 0; i < SessionGroup.ColorNames.Length; i++)
+        {
+            int color = i;
+            var item = Item(SessionGroup.ColorNames[i], () => { group.Color = color; GroupsChanged(); });
+            item.Icon = ColorSwatch("Brush.Group" + color);
+            colors.Items.Add(item);
+        }
+        menu.Items.Add(colors);
+        var collapse = Item(group.Collapsed ? "Desplegar" : "Plegar", () => ToggleCollapsed(group));
+        menu.Items.Add(collapse);
+        var windows = new MenuItem { Header = "Mover el grupo a una ventana" };
+        menu.Items.Add(windows);
+        menu.Items.Add(new Separator());
+        var ungroup = Item("Desagrupar", () => Ungroup(group));
+        menu.Items.Add(ungroup);
+        menu.Items.Add(Item("Cerrar las pestañas del grupo", () => CloseSessionGroup(group)));
+        menu.Opened += (_, _) =>
+        {
+            ungroup.IsEnabled = group.Session.Owner == null;
+            collapse.IsEnabled = group.Collapsed || CanCollapse(group);
+            collapse.Header = group.Collapsed ? "Desplegar" : "Plegar";
+            FillWindowsMenu(windows, pane().Area, area => MoveGroupToArea(group, area));
+        };
+        MenuIcons.Apply(menu);
+        return menu;
+    }
+
     /// <summary>La etiqueta del grupo que va delante de sus pestañas en un panel.</summary>
     private Border CreateGroupLabel(SessionGroup group, TabGroup pane)
     {
@@ -343,31 +377,7 @@ public partial class MainWindow
         };
         label.SetResourceReference(Border.BackgroundProperty, group.ColorKey);
 
-        var menu = new ContextMenu();
-        menu.Items.Add(Item("Nueva consulta en el grupo", () => NewQueryInGroup(group, pane)));
-        menu.Items.Add(Item("Cambiar nombre...", () => RenameSessionGroup(group, GetWindow(label) ?? this)));
-        var colors = new MenuItem { Header = "Color" };
-        for (int i = 0; i < SessionGroup.ColorNames.Length; i++)
-        {
-            int color = i;
-            var item = Item(SessionGroup.ColorNames[i], () => { group.Color = color; GroupsChanged(); });
-            item.Icon = ColorSwatch("Brush.Group" + color);
-            colors.Items.Add(item);
-        }
-        menu.Items.Add(colors);
-        var collapse = Item(group.Collapsed ? "Desplegar" : "Plegar", () => ToggleCollapsed(group));
-        menu.Items.Add(collapse);
-        menu.Items.Add(new Separator());
-        var ungroup = Item("Desagrupar", () => Ungroup(group));
-        menu.Items.Add(ungroup);
-        menu.Items.Add(Item("Cerrar las pestañas del grupo", () => CloseSessionGroup(group)));
-        menu.Opened += (_, _) =>
-        {
-            ungroup.IsEnabled = group.Session.Owner == null;
-            collapse.IsEnabled = group.Collapsed || CanCollapse(group);
-        };
-        MenuIcons.Apply(menu);
-        label.ContextMenu = menu;
+        label.ContextMenu = BuildGroupMenu(group, () => pane, () => GetWindow(label) ?? this);
 
         label.ToolTipOpening += (_, _) => label.ToolTip =
             $"Grupo de sesión \"{group.Name}\" ({group.Session.Profile.Name}).\nSus pestañas comparten tablas temporales, variables y transacciones.\n"

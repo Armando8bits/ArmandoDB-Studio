@@ -10,7 +10,35 @@ namespace MySmdb.Tests;
 internal sealed class MainWindowHarness
 {
     private const BindingFlags Private = BindingFlags.Instance | BindingFlags.NonPublic;
-    public MainWindow Window { get; } = new();
+    public MainWindow Window { get; } = Create();
+
+    private static MainWindow Create()
+    {
+        var window = new MainWindow();
+        // Las ventanas nuevas que se creen en las pruebas no se muestran.
+        typeof(MainWindow).GetField("_showNewWindows", Private)!.SetValue(window, false);
+        return window;
+    }
+
+    private object Pane(QueryTab tab) => Entry(tab).GetType().GetProperty("Group")!.GetValue(Entry(tab))!;
+    private static object AreaOf(object pane) => pane.GetType().GetProperty("Area")!.GetValue(pane)!;
+    private static string NameOf(object area) => (string)area.GetType().GetProperty("Name")!.GetValue(area)!;
+
+    /// <summary>La ventana (zona) donde se ve la pestaña.</summary>
+    public object AreaOfTab(QueryTab tab) => AreaOf(Pane(tab));
+
+    /// <summary>El nombre de la ventana donde está la pestaña: "Ventana principal", "Ventana 2"...</summary>
+    public string WindowOf(QueryTab tab) => NameOf(AreaOfTab(tab));
+
+    /// <summary>Los nombres de las ventanas que hay, la principal primero.</summary>
+    public List<string> WindowNames =>
+        ((IEnumerable)typeof(MainWindow).GetField("_areas", Private)!.GetValue(Window)!).Cast<object>().Select(NameOf).ToList();
+
+    public object AreaNamed(string name) =>
+        ((IEnumerable)typeof(MainWindow).GetField("_areas", Private)!.GetValue(Window)!).Cast<object>().Single(a => NameOf(a) == name);
+
+    /// <summary>Crea una ventana nueva (sin mostrarla) y devuelve su zona.</summary>
+    public object NewWindow() => AreaOf(Call("NewFloatingPane")!);
 
     public void AddConnection(ConnectionProfile profile, params string[] databases)
     {

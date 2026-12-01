@@ -48,6 +48,8 @@ public partial class MainWindow : Window
     private class GroupArea
     {
         public required Grid Grid { get; init; }
+        /// <summary>Cómo se llama la ventana en los menús y en el explorador de grupos.</summary>
+        public string Name { get; set; } = "Ventana principal";
         public List<TabGroup> Groups { get; } = new();
         /// <summary>Vista dividida: true = izquierda/derecha; false = arriba/abajo.</summary>
         public bool SideBySide { get; set; } = true;
@@ -122,8 +124,7 @@ public partial class MainWindow : Window
         SplitSideMenuItem.Icon = ExplorerIcons.Create(ExplorerIcon.SplitSide);
         SplitStackMenuItem.Icon = ExplorerIcons.Create(ExplorerIcon.SplitStack);
         UnsplitMenuItem.Icon = ExplorerIcons.Create(ExplorerIcon.Unsplit);
-        FloatMenuItem.Icon = ExplorerIcons.Create(ExplorerIcon.Float);
-        DockMenuItem.Icon = ExplorerIcons.Create(ExplorerIcon.DockBack);
+        MoveToWindowMenuItem.Icon = ExplorerIcons.Create(ExplorerIcon.Float);
         // El resto de opciones del menú principal toman su icono por el texto (ver MenuIcons).
         MenuIcons.Apply(MainMenu);
         EnableExplorerDrag();
@@ -135,6 +136,7 @@ public partial class MainWindow : Window
         ConfirmProductionItem.IsChecked = AppSettings.Current.ConfirmProductionWrites;
         InitializeBars();
         InitializeSessionGroups();
+        InitializeGroupsView();
         Theme.Changed += Theme_Changed;
         // Al volver a la aplicación se da por visto el aviso de una consulta larga que falló.
         Activated += (_, _) =>
@@ -359,6 +361,12 @@ public partial class MainWindow : Window
         {
             e.Handled = true;
             ShowHistory();
+        }
+        else if (modifiers == ModifierKeys.None && e.Key == Key.F2 && ActiveEntry is { } toRename
+                 && Keyboard.FocusedElement is not (System.Windows.Controls.TextBox or PasswordBox))
+        {
+            e.Handled = true;
+            RenameTab(toRename);
         }
         else if (modifiers == ModifierKeys.Alt && (e.Key == Key.System ? e.SystemKey : e.Key) is Key.Left or Key.Right or Key.Up or Key.Down
                  && Keyboard.FocusedElement is not (ComboBox or ComboBoxItem))   // en un desplegable, Alt+↓ lo abre
@@ -609,9 +617,10 @@ public partial class MainWindow : Window
             "Ctrl+Mayús+L\t\tFiltrar los resultados\n" +
             "Ctrl+B\t\t\tMostrar u ocultar el explorador\n" +
             "Alt o F10\t\t\tMostrar el menú si está oculto\n" +
-            "Alt+← / →\t\tDividir la vista: la pestaña actual a la izquierda o a la derecha, el resto al otro lado\n" +
-            "Alt+↑ / ↓\t\tDividir la vista: la pestaña actual arriba o abajo, el resto al otro lado\n" +
-            "Alt+Intro\t\tQuitar la división\n" +
+            "F2\t\t\tCambiar el nombre de la pestaña (si no tiene archivo)\n" +
+            "Alt+← / →\t\tPaneles: la pestaña actual a la izquierda o a la derecha, el resto al otro lado\n" +
+            "Alt+↑ / ↓\t\tPaneles: la pestaña actual arriba o abajo, el resto al otro lado\n" +
+            "Alt+Intro\t\tUn solo panel\n" +
             "Ctrl+R\t\t\tMinimizar o restaurar el panel de resultados\n" +
             "Ctrl+Mayús+R\t\tMaximizar o restaurar el panel de resultados",
             "Atajos de teclado", MessageBoxButton.OK, MessageBoxImage.Information);
@@ -999,6 +1008,7 @@ public partial class MainWindow : Window
                     {
                         if (saved.Text != null) tab.RestoreUnsaved(hasFile ? saved.Path : null, saved.Text);
                         else tab.LoadFile(saved.Path);
+                        if (!hasFile && saved.Title != null) tab.Rename(saved.Title);
                     }
                     catch
                     {
@@ -1056,6 +1066,7 @@ public partial class MainWindow : Window
                 Database = t.Tab.CurrentDatabase,
                 ResultsPane = t.Tab.ResultsPane.ToString(),
                 EditorShare = Math.Round(t.Tab.EditorShare, 3),
+                Title = t.Tab.FilePath == null ? t.Tab.Title : null,
                 // Las pestañas de ventanas flotantes vuelven al primer grupo de la principal al restaurar.
                 Group = Math.Max(0, _main.Groups.IndexOf(t.Group)),
                 SessionGroup = t.Tab.Group is { } shared
@@ -1207,6 +1218,9 @@ public partial class MainWindow : Window
 
         AddMenu("Anclar o desanclar", () => TogglePin(entry));
         var pinItem = (MenuItem)menu.Items[^1];
+        AddMenu("Cambiar nombre...", () => RenameTab(entry));
+        var renameItem = (MenuItem)menu.Items[^1];
+        renameItem.InputGestureText = "F2";
         var sessionItem = new MenuItem { Header = "Grupo de sesión" };
         menu.Items.Add(sessionItem);
         AddMenu("Cerrar", () => CloseTab(entry));
@@ -1225,10 +1239,10 @@ public partial class MainWindow : Window
         var closeDeleted = (MenuItem)menu.Items[^1];
         closeDeleted.ToolTip = "Pestañas cuyo archivo ya no existe en disco";
         menu.Items.Add(new Separator());
-        AddMenu("Dividir: izquierda / derecha", () => { Select(entry); Split(sideBySide: true); });
+        AddMenu("Paneles: izquierda / derecha", () => { Select(entry); Split(sideBySide: true); });
         var splitSideItem = (MenuItem)menu.Items[^1];
         splitSideItem.InputGestureText = "Alt+← / Alt+→";
-        AddMenu("Dividir: arriba / abajo", () => { Select(entry); Split(sideBySide: false); });
+        AddMenu("Paneles: arriba / abajo", () => { Select(entry); Split(sideBySide: false); });
         var splitStackItem = (MenuItem)menu.Items[^1];
         splitStackItem.InputGestureText = "Alt+↑ / Alt+↓";
         AddMenu("Duplicar vista a la derecha", () => DuplicateView(entry, sideBySide: true));
@@ -1238,19 +1252,20 @@ public partial class MainWindow : Window
         AddMenu("Duplicar vista en una ventana nueva", () => DuplicateViewToWindow(entry));
         ((MenuItem)menu.Items[^1]).ToolTip = "Abre el mismo script en otra ventana (para otro monitor): lo que se escribe en una aparece en la otra";
         AddMenu("Mover al otro panel", () => { Select(entry); MoveActiveToOtherGroup(); });
-        AddMenu("Quitar la división", () => { Select(entry); Unsplit(); });
+        AddMenu("Un solo panel", () => { Select(entry); Unsplit(); });
         menu.Items.Add(new Separator());
-        AddMenu("Mover a una ventana nueva", () => FloatTab(entry));
-        AddMenu("Devolver a la ventana principal", () => DockToMain(entry));
-        var dockItem = (MenuItem)menu.Items[^1];
-        // "Devolver..." solo tiene sentido en una ventana flotante; las opciones de grupo, con la vista dividida.
+        var windowItem = new MenuItem { Header = "Mover a una ventana" };
+        menu.Items.Add(windowItem);
+        // Las opciones de paneles de grupo solo tienen sentido con dos paneles.
         var otherGroupItem = menu.Items.OfType<MenuItem>().First(i => i.Header as string == "Mover al otro panel");
-        var unsplitItem = menu.Items.OfType<MenuItem>().First(i => i.Header as string == "Quitar la división");
+        var unsplitItem = menu.Items.OfType<MenuItem>().First(i => i.Header as string == "Un solo panel");
         menu.Opened += (_, _) =>
         {
             pinItem.IsEnabled = entry.Tab.Group == null;
             FillSessionMenu(sessionItem, entry);
-            dockItem.Visibility = entry.Group.Area == _main ? Visibility.Collapsed : Visibility.Visible;
+            FillWindowsMenu(windowItem, entry.Group.Area, area => MoveToArea(entry, area));
+            renameItem.IsEnabled = entry.Tab.CanRename;
+            renameItem.ToolTip = entry.Tab.CanRename ? null : "Esta pestaña se llama como su archivo; para cambiarlo, usa Guardar como";
             bool split = entry.Group.Area.Groups.Count > 1;
             otherGroupItem.Visibility = unsplitItem.Visibility = split ? Visibility.Visible : Visibility.Collapsed;
             splitSideItem.IsEnabled = CanSplit(entry.Group.Area, sideBySide: true);
@@ -1729,23 +1744,10 @@ public partial class MainWindow : Window
     /// Saca la pestaña a una ventana propia (para otro monitor). La ventana tiene sus botones de minimizar,
     /// maximizar y cerrar, admite vista dividida y los mismos atajos; al cerrarla, sus pestañas vuelven a la principal.
     /// </summary>
-    private void FloatTab(TabEntry entry)
-    {
-        var area = CreateFloatingArea();
-        _areas.Add(area);
-        var group = CreateGroup(area);
-        LayoutGroups(area);
-        area.Window!.Show();
-        MoveEntry(entry, group);
-    }
+    private void FloatTab(TabEntry entry) => MoveEntry(entry, NewFloatingPane());
 
     /// <summary>Devuelve la pestaña a la ventana principal.</summary>
-    private void DockToMain(TabEntry entry)
-    {
-        if (entry.Group.Area == _main) return;
-        MoveEntry(entry, _main.ActiveGroup is { } last && _main.Groups.Contains(last) ? last : _main.Groups[0]);
-        Activate();
-    }
+    private void DockToMain(TabEntry entry) => MoveToArea(entry, _main);
 
     private GroupArea CreateFloatingArea()
     {
@@ -1760,7 +1762,7 @@ public partial class MainWindow : Window
             Height = 720,
             WindowStartupLocation = WindowStartupLocation.CenterScreen,
         };
-        var area = new GroupArea { Grid = grid, Window = window, Status = statusBar };
+        var area = new GroupArea { Grid = grid, Window = window, Status = statusBar, Name = FreeWindowName() };
 
         // Barra propia con lo esencial: los botones actúan sobre la pestaña de esta ventana.
         var bar = new StackPanel { Orientation = Orientation.Horizontal, Margin = new Thickness(4, 3, 4, 3) };
@@ -1786,11 +1788,11 @@ public partial class MainWindow : Window
         area.CancelButton.IsEnabled = false;
         AddButton(ExplorerIcon.Plan, "Plan", "Plan de ejecución (Ctrl+L)", () => ExplainCurrentAsync().Watch("Plan de ejecución"));
         area.PlanButton = (Button)bar.Children[^1];
-        AddButton(ExplorerIcon.SplitSide, "Izquierda / derecha", "Dividir esta ventana en columnas: la pestaña actual va a la derecha (con Alt+← o Alt+→ eliges el lado)", () => Split(sideBySide: true));
+        AddButton(ExplorerIcon.SplitSide, "Izquierda / derecha", "Mostrar esta ventana en dos paneles, en columnas: la pestaña actual va a la derecha (con Alt+← o Alt+→ eliges el lado)", () => Split(sideBySide: true));
         area.SplitSideButton = (Button)bar.Children[^1];
-        AddButton(ExplorerIcon.SplitStack, "Arriba / abajo", "Dividir esta ventana en filas: la pestaña actual va arriba (con Alt+↑ o Alt+↓ eliges el lado)", () => Split(sideBySide: false));
+        AddButton(ExplorerIcon.SplitStack, "Arriba / abajo", "Mostrar esta ventana en dos paneles, en filas: la pestaña actual va arriba (con Alt+↑ o Alt+↓ eliges el lado)", () => Split(sideBySide: false));
         area.SplitStackButton = (Button)bar.Children[^1];
-        AddButton(ExplorerIcon.Unsplit, "Quitar división", "Volver a un solo grupo de pestañas en esta ventana (Alt+Intro)", Unsplit);
+        AddButton(ExplorerIcon.Unsplit, "Un solo panel", "Volver a un solo panel de pestañas en esta ventana (Alt+Intro)", Unsplit);
         area.UnsplitButton = (Button)bar.Children[^1];
         area.UnsplitButton.IsEnabled = false;   // una ventana nueva empieza sin dividir
         AddButton(ExplorerIcon.DockBack, "Devolver a la principal", "Devuelve la pestaña actual a la ventana principal",
@@ -1825,9 +1827,6 @@ public partial class MainWindow : Window
         return area;
     }
 
-    private void Float_Click(object sender, RoutedEventArgs e) { if (ActiveEntry is { } entry) FloatTab(entry); }
-    private void Dock_Click(object sender, RoutedEventArgs e) { if (ActiveEntry is { } entry) DockToMain(entry); }
-
     private void SplitSideBySide_Click(object sender, RoutedEventArgs e) => Split(sideBySide: true);
     private void SplitStacked_Click(object sender, RoutedEventArgs e) => Split(sideBySide: false);
     /// <summary>"Mover al otro grupo" y "Quitar la división" solo valen con la vista dividida.</summary>
@@ -1844,7 +1843,12 @@ public partial class MainWindow : Window
     }
 
     // Al abrir el menú, por si la división cambió sin pasar por una actualización general.
-    private void WindowMenu_SubmenuOpened(object sender, RoutedEventArgs e) => UpdateGroupMenu();
+    private void WindowMenu_SubmenuOpened(object sender, RoutedEventArgs e)
+    {
+        UpdateGroupMenu();
+        MoveToWindowMenuItem.IsEnabled = ActiveEntry != null;
+        if (ActiveEntry is { } entry) FillWindowsMenu(MoveToWindowMenuItem, entry.Group.Area, area => MoveToArea(entry, area));
+    }
 
     private void MoveToOtherGroup_Click(object sender, RoutedEventArgs e) => MoveActiveToOtherGroup();
     private void Unsplit_Click(object sender, RoutedEventArgs e) => Unsplit();
@@ -1995,7 +1999,7 @@ public partial class MainWindow : Window
         {
             if (area.Window == null || area.Status == null) continue;
             var tab = VisibleTab(area);
-            area.Window.Title = tab != null ? $"{tab.Title} - {TargetLabel(tab)} - {App.Name}" : App.Name;
+            area.Window.Title = tab != null ? $"{area.Name} · {tab.Title} - {TargetLabel(tab)} - {App.Name}" : $"{area.Name} - {App.Name}";
             area.Status.Update(tab, "Listo");
             if (area.CancelButton != null) area.CancelButton.IsEnabled = tab is { IsRunning: true };
             if (area.ExecuteButton != null) area.ExecuteButton.IsEnabled = tab is { IsRunning: false };
@@ -2069,8 +2073,8 @@ public partial class MainWindow : Window
         CloseAllMenuItem.IsEnabled = _tabs.Any(t => !t.Pinned);
         SaveButton.Opacity = SaveButton.IsEnabled ? 1 : 0.35;
         SaveAllButton.Opacity = SaveAllButton.IsEnabled ? 1 : 0.35;
-        DockMenuItem.IsEnabled = ActiveEntry is { } active && active.Group.Area != _main;
         UpdateFloatingWindows();
+        RefreshGroupsView();
     }
 
     /// <summary>La pestaña que se ve en una zona: la seleccionada de su último grupo usado.</summary>
@@ -2191,7 +2195,7 @@ public partial class MainWindow : Window
         string? path = tab.FilePath;
         if (saveAs || path == null)
         {
-            var dialog = new SaveFileDialog { Filter = FileFilter, FileName = tab.Title, DefaultExt = ".sql" };
+            var dialog = new SaveFileDialog { Filter = FileFilter, FileName = SuggestedFileName(tab.Title), DefaultExt = ".sql" };
             if (dialog.ShowDialog(this) != true) return false;
             path = dialog.FileName;
         }

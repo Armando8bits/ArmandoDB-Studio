@@ -1,7 +1,7 @@
 ﻿<Window x:Class="MySmdb.ConnectionDialog"
         xmlns="http://schemas.microsoft.com/winfx/2006/xaml/presentation"
         xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
-        Title="Conectar con la base de datos" Width="840" Height="630"
+        Title="Conectar con la base de datos" Width="840" Height="670"
         WindowStartupLocation="CenterOwner" ResizeMode="NoResize" ShowInTaskbar="False">
     <Window.Resources>
         <!-- BasedOn: sin él, estos estilos reemplazarían a los del tema Fluent (claro/oscuro). -->
@@ -146,7 +146,7 @@
             </DockPanel>
 
             <!-- Resultado de probar/guardar y errores de validación, sin ventanas emergentes -->
-            <DockPanel DockPanel.Dock="Bottom" MinHeight="34" Margin="0,10,0,0">
+            <DockPanel DockPanel.Dock="Bottom" Height="54" Margin="0,10,0,0">
                 <!-- Arco que gira mientras se prueba la conexión o se conecta (ver SetBusy): indica que hay actividad. -->
                 <Path DockPanel.Dock="Left" x:Name="BusySpinner" Visibility="Collapsed" Width="16" Height="16" Margin="0,1,8,0"
                       VerticalAlignment="Top" Data="M8,1.5 A6.5,6.5 0 1 1 1.5,8" Stroke="{DynamicResource Brush.SecondaryText}"
@@ -155,9 +155,14 @@
                         <RotateTransform x:Name="BusySpinnerRotation"/>
                     </Path.RenderTransform>
                 </Path>
-                <TextBlock x:Name="StatusLine" TextWrapping="Wrap"/>
+                <!-- Alto fijo: un resultado largo (la versión del servidor, un error) se desplaza en vez de empujar el formulario. -->
+                <ScrollViewer VerticalScrollBarVisibility="Auto" Focusable="False">
+                    <TextBlock x:Name="StatusLine" TextWrapping="Wrap"/>
+                </ScrollViewer>
             </DockPanel>
 
+            <!-- Con poco alto (otra escala de pantalla, tipografía grande) el formulario se desplaza: nada queda oculto. -->
+            <ScrollViewer VerticalScrollBarVisibility="Auto">
             <StackPanel>
                 <Grid>
                     <Grid.ColumnDefinitions>
@@ -302,6 +307,7 @@
                                Text="Si el archivo no existe, se crea una base de datos nueva al conectar."/>
                 </Grid>
             </StackPanel>
+            </ScrollViewer>
         </DockPanel>
     </Grid>
 </Window>

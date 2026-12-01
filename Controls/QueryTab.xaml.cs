@@ -39,7 +39,8 @@ public class ResultSet
 public sealed class ScriptFile
 {
     public ICSharpCode.AvalonEdit.Document.TextDocument Document { get; } = new();
-    public required string DefaultTitle { get; init; }
+    /// <summary>Nombre de un script sin archivo; se puede cambiar, y sirve de propuesta al guardarlo.</summary>
+    public required string DefaultTitle { get; set; }
     public string? FilePath { get; set; }
     public bool IsDirty { get; private set; }
     /// <summary>Codificación con la que se leyó el archivo: se guarda con la misma, para no cambiársela a quien lo comparte.</summary>
@@ -93,6 +94,18 @@ public partial class QueryTab : UserControl
     public string TimeText { get; private set; } = "";
 
     public string Title => FilePath != null ? Path.GetFileName(FilePath) : Script.DefaultTitle;
+    /// <summary>Las pestañas con archivo se llaman como él: para cambiarlo, Guardar como.</summary>
+    public bool CanRename => FilePath == null;
+
+    /// <summary>Cambia el nombre de una pestaña sin archivo (en todas las vistas de su script). false si no se pudo.</summary>
+    public bool Rename(string name)
+    {
+        name = name.Trim();
+        if (!CanRename || name.Length == 0) return false;
+        Script.DefaultTitle = name;
+        Script.NotifyChanged();
+        return true;
+    }
     public bool HasText => !string.IsNullOrWhiteSpace(Editor.Text);
     /// <summary>Es la única pestaña abierta sobre su script: cerrarla es cerrar el script.</summary>
     public bool IsLastView => Script.Views.Count <= 1;

@@ -4,6 +4,35 @@
         xmlns:local="clr-namespace:MySmdb"
         Title="ArmandoDB Studio" Icon="pack://application:,,,/ArmandoDBStudio;component/app.ico" Width="1280" Height="800" WindowStartupLocation="CenterScreen" WindowState="Maximized"
         Loaded="Window_Loaded" Closing="Window_Closing" PreviewKeyDown="Window_PreviewKeyDown">
+    <Window.Resources>
+        <!-- Pestañas del panel izquierdo (Objetos / Grupos), sobre su cabecera azul. -->
+        <Style x:Key="PanelTab" TargetType="ToggleButton">
+            <Setter Property="Foreground" Value="White"/>
+            <Setter Property="Background" Value="Transparent"/>
+            <Setter Property="Padding" Value="8,3"/>
+            <Setter Property="Focusable" Value="False"/>
+            <Setter Property="Cursor" Value="Hand"/>
+            <Setter Property="Template">
+                <Setter.Value>
+                    <ControlTemplate TargetType="ToggleButton">
+                        <Border x:Name="Bd" Background="{TemplateBinding Background}" Padding="{TemplateBinding Padding}"
+                                BorderBrush="Transparent" BorderThickness="0,0,0,2">
+                            <ContentPresenter HorizontalAlignment="Center" VerticalAlignment="Center" TextElement.Foreground="{TemplateBinding Foreground}"/>
+                        </Border>
+                        <ControlTemplate.Triggers>
+                            <Trigger Property="IsMouseOver" Value="True">
+                                <Setter TargetName="Bd" Property="Background" Value="#22FFFFFF"/>
+                            </Trigger>
+                            <Trigger Property="IsChecked" Value="True">
+                                <Setter TargetName="Bd" Property="BorderBrush" Value="White"/>
+                                <Setter Property="FontWeight" Value="SemiBold"/>
+                            </Trigger>
+                        </ControlTemplate.Triggers>
+                    </ControlTemplate>
+                </Setter.Value>
+            </Setter>
+        </Style>
+    </Window.Resources>
     <DockPanel>
         <Menu DockPanel.Dock="Top" x:Name="MainMenu">
             <MenuItem Header="_Archivo">
@@ -66,13 +95,13 @@
                 <MenuItem Header="Pestaña _siguiente" InputGestureText="Ctrl+Tab" Click="NextTab_Click"/>
                 <MenuItem Header="Pestaña a_nterior" InputGestureText="Ctrl+Mayús+Tab" Click="PreviousTab_Click"/>
                 <Separator/>
-                <MenuItem x:Name="SplitSideMenuItem" Header="Dividir: _izquierda / derecha" InputGestureText="Alt+← / Alt+→" Click="SplitSideBySide_Click"/>
-                <MenuItem x:Name="SplitStackMenuItem" Header="Dividir: a_rriba / abajo" InputGestureText="Alt+↑ / Alt+↓" Click="SplitStacked_Click"/>
+                <MenuItem x:Name="SplitSideMenuItem" Header="Paneles: _izquierda / derecha" InputGestureText="Alt+← / Alt+→" Click="SplitSideBySide_Click"/>
+                <MenuItem x:Name="SplitStackMenuItem" Header="Paneles: a_rriba / abajo" InputGestureText="Alt+↑ / Alt+↓" Click="SplitStacked_Click"/>
                 <MenuItem x:Name="MoveGroupMenuItem" Header="_Mover pestaña al otro panel" Click="MoveToOtherGroup_Click"/>
-                <MenuItem x:Name="UnsplitMenuItem" Header="_Quitar la división" InputGestureText="Alt+Intro" Click="Unsplit_Click"/>
+                <MenuItem x:Name="UnsplitMenuItem" Header="_Un solo panel" InputGestureText="Alt+Intro" Click="Unsplit_Click"/>
                 <Separator/>
-                <MenuItem x:Name="FloatMenuItem" Header="Mover la pestaña a una _ventana nueva" Click="Float_Click"/>
-                <MenuItem x:Name="DockMenuItem" Header="_Devolver la pestaña a la ventana principal" Click="Dock_Click" IsEnabled="False"/>
+                <!-- Las ventanas a las que se puede ir se rellenan al abrir el menú (FillWindowsMenu). -->
+                <MenuItem x:Name="MoveToWindowMenuItem" Header="Mover la pestaña a una _ventana"/>
             </MenuItem>
             <MenuItem Header="_Herramientas">
                 <MenuItem x:Name="DiagramMenuItem" Header="_Diagrama de la base de datos..." Click="Diagram_Click"/>
@@ -166,8 +195,15 @@
                     <Button DockPanel.Dock="Right" Content="«" Click="ToggleExplorer_Click" Padding="7,0,7,2" FontSize="14"
                             Background="Transparent" Foreground="White" BorderThickness="0" Focusable="False" Cursor="Hand"
                             ToolTip="Ocultar el explorador de objetos (Ctrl+B)"/>
-                    <TextBlock Text="Explorador de objetos" Padding="6,3" Foreground="White" VerticalAlignment="Center"/>
+                    <StackPanel Orientation="Horizontal">
+                        <ToggleButton x:Name="ObjectsTabButton" Style="{StaticResource PanelTab}" Content="Objetos" IsChecked="True" Click="LeftTab_Click"
+                                      ToolTip="Explorador de objetos"/>
+                        <ToggleButton x:Name="GroupsTabButton" Style="{StaticResource PanelTab}" Content="Grupos" Click="LeftTab_Click"
+                                      ToolTip="Ventanas, grupos de sesión y pestañas abiertas"/>
+                    </StackPanel>
                 </DockPanel>
+                <Grid>
+                <DockPanel x:Name="ObjectsView">
                 <!-- Filtro de tablas y vistas (de las bases ya expandidas) -->
                 <Grid DockPanel.Dock="Top" Margin="4">
                     <TextBox x:Name="ExplorerFilter" TextChanged="ExplorerFilter_TextChanged"
@@ -176,6 +212,12 @@
                                IsHitTestVisible="False" Foreground="{DynamicResource Brush.SecondaryText}"/>
                 </Grid>
                 <TreeView x:Name="Explorer" BorderThickness="0" TreeViewItem.Expanded="Explorer_Expanded"/>
+                </DockPanel>
+                <!-- Ventanas, grupos de sesión y pestañas; se arma en código (MainWindow.GroupsView.cs). -->
+                <DockPanel x:Name="GroupsView" Visibility="Collapsed">
+                    <TreeView x:Name="GroupsTree" BorderThickness="0"/>
+                </DockPanel>
+                </Grid>
             </DockPanel>
 
             <GridSplitter Grid.Column="1" x:Name="ExplorerSplitter" Width="5" HorizontalAlignment="Stretch" Background="{DynamicResource Brush.Splitter}"/>
