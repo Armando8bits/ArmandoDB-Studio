@@ -51,6 +51,9 @@ public sealed class QuerySession
 
     public void Attach(QueryTab tab) => _members.Add(tab);
 
+    /// <summary>Espera a la comprobación periódica, si hay una en curso, antes de usar la conexión.</summary>
+    public Task WaitIdleAsync() => _keepAlive ?? Task.CompletedTask;
+
     /// <summary>
     /// La pestaña deja la sesión. Al irse la última se cierra la conexión; si quedan otras, no se toca aunque la
     /// pestaña esté ejecutando algo (su reserva se libera cuando termine).
@@ -83,7 +86,7 @@ public sealed class QuerySession
     /// </summary>
     public async Task<bool> EnsureOpenAsync(CancellationToken token)
     {
-        if (_keepAlive is { } pending) await pending;
+        await WaitIdleAsync();
 
         if (_conn is { State: System.Data.ConnectionState.Open } current)
         {

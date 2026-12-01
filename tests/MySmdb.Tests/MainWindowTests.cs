@@ -29,6 +29,13 @@ internal sealed class MainWindowHarness
 
     public bool IsPinned(QueryTab tab) => (bool)Entry(tab).GetType().GetProperty("Pinned")!.GetValue(Entry(tab))!;
 
+    /// <summary>¿Se ve su encabezado en la franja?</summary>
+    public bool IsShown(QueryTab tab) =>
+        ((System.Windows.UIElement)Entry(tab).GetType().GetProperty("Header")!.GetValue(Entry(tab))!).Visibility == System.Windows.Visibility.Visible;
+
+    /// <summary>La pestaña sobre la que actúan los menús.</summary>
+    public QueryTab? Selected => (QueryTab?)typeof(MainWindow).GetProperty("Current", Private)!.GetValue(Window);
+
     private IEnumerable<object> Entries => ((IEnumerable)typeof(MainWindow).GetField("_tabs", Private)!.GetValue(Window)!).Cast<object>();
 
     private static QueryTab TabOf(object entry) => (QueryTab)entry.GetType().GetProperty("Tab")!.GetValue(entry)!;

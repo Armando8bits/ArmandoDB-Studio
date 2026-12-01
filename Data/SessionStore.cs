@@ -26,6 +26,21 @@ public class SessionTab
 
     /// <summary>Grupo de la vista dividida: 0 el primero, 1 el segundo.</summary>
     public int Group { get; set; }
+
+    /// <summary>Grupo de sesión de la pestaña; null si está suelta.</summary>
+    public SavedSessionGroup? SessionGroup { get; set; }
+}
+
+/// <summary>
+/// Un grupo de sesión guardado; las pestañas con el mismo identificador vuelven juntas. La sesión (y sus tablas
+/// temporales) no se puede guardar: al volver empieza vacía.
+/// </summary>
+public class SavedSessionGroup
+{
+    public string Id { get; set; } = "";
+    public string Name { get; set; } = "";
+    public int Color { get; set; }
+    public bool Collapsed { get; set; }
 }
 
 /// <summary>

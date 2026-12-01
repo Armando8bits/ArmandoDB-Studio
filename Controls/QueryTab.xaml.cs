@@ -686,6 +686,7 @@ public partial class QueryTab : UserControl
         if (!session.TryAcquire(this)) { ReportSessionBusy("cambiar de base de datos"); return; }
         try
         {
+            await session.WaitIdleAsync();
             if (session.Connection is { State: System.Data.ConnectionState.Open } conn)
                 await conn.ChangeDatabaseAsync(database);
             session.Database = database;

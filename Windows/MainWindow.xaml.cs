@@ -959,6 +959,7 @@ public partial class MainWindow : Window
     private bool RestoreSession(ConnectionProfile profile, string? defaultDatabase, string? key = null)
     {
         bool restored = false;
+        var toCollapse = new HashSet<SessionGroup>();
         _suspendSessionSave = true;
         try
         {
@@ -976,7 +977,11 @@ public partial class MainWindow : Window
                 {
                     if (!profile.IsOffline)
                         foreach (var entry in open.Where(t => t.Tab.IsOffline))
+                        {
+                            // La pestaña queda ya en la sesión nueva antes de que termine de cerrarse la anterior.
                             entry.Tab.ChangeConnectionAsync(profile, saved.Database ?? defaultDatabase).Watch("Conectar la pestaña");
+                            RestoreMembership(entry, saved.SessionGroup, toCollapse);
+                        }
                     restored = true;
                     continue;
                 }
@@ -1001,7 +1006,9 @@ public partial class MainWindow : Window
                         CloseTab(_tabs[^1]);
                         continue;
                     }
-                    _tabs[^1].Pinned = saved.Pinned;
+                    var added = _tabs[^1];
+                    added.Pinned = saved.Pinned;
+                    RestoreMembership(added, saved.SessionGroup, toCollapse);
                     // El reparto entre editor y resultados, y el panel minimizado o maximizado, como estaban.
                     if (saved.EditorShare is { } share) tab.ApplyEditorShare(share);
                     if (Enum.TryParse<QueryTab.ResultsPaneState>(saved.ResultsPane, out var pane)) tab.SetResultsPane(pane);
@@ -1020,6 +1027,8 @@ public partial class MainWindow : Window
 
         if (restored)
         {
+            // Plegar al final: mientras se abrían las pestañas, cada una pasaba a ser la visible.
+            foreach (var group in toCollapse) group.Collapsed = true;
             _activeGroup = _main.Groups[0];
             RemoveEmptyGroups();
             RefreshTabs();
@@ -1049,6 +1058,9 @@ public partial class MainWindow : Window
                 EditorShare = Math.Round(t.Tab.EditorShare, 3),
                 // Las pestañas de ventanas flotantes vuelven al primer grupo de la principal al restaurar.
                 Group = Math.Max(0, _main.Groups.IndexOf(t.Group)),
+                SessionGroup = t.Tab.Group is { } shared
+                    ? new SavedSessionGroup { Id = shared.Id, Name = shared.Name, Color = shared.Color, Collapsed = shared.Collapsed }
+                    : null,
             })
             .ToList();
 
@@ -1165,34 +1177,10 @@ public partial class MainWindow : Window
         header.DragOver += (_, e) =>
         {
             e.Handled = true;
-            // Solo dentro de su misma franja (ancladas o normales).
-            if (e.Data.GetData(typeof(TabEntry)) is not TabEntry source || source.Pinned != entry.Pinned)
-            {
-                e.Effects = DragDropEffects.None;
-                return;
-            }
-            e.Effects = DragDropEffects.Move;
-            if (source == entry) return;
-
             bool pastMiddle = e.GetPosition(header).X > header.ActualWidth / 2;
-            if (source.Group != entry.Group)
-            {
-                // Llega desde el otro grupo de la vista dividida: entra antes o después de esta pestaña.
-                MoveToGroup(source, entry.Group);
-                _tabs.Remove(source);
-                _tabs.Insert(_tabs.IndexOf(entry) + (pastMiddle ? 1 : 0), source);
-                RemoveEmptyGroups();
-                RefreshTabs(animate: true);
-                SaveSessions();
-                return;
-            }
-
-            int from = _tabs.IndexOf(source), to = _tabs.IndexOf(entry);
-            if (from < to ? !pastMiddle : pastMiddle) return;
-
-            _tabs.Remove(source);
-            _tabs.Insert(to, source);
-            RebuildStrips(animate: true);
+            e.Effects = e.Data.GetData(typeof(GroupDrag)) is GroupDrag drag ? DragGroupOver(drag, entry, pastMiddle)
+                : e.Data.GetData(typeof(TabEntry)) is TabEntry source ? DragTabOver(source, entry, pastMiddle)
+                : DragDropEffects.None;
         };
         header.Drop += (_, e) => e.Handled = true;
 
@@ -1301,6 +1289,7 @@ public partial class MainWindow : Window
                     before[entry] = (window, entry.Header.TranslatePoint(new Point(), window));
         }
 
+        NormalizeOrder();
         foreach (var group in AllGroups)
         {
             group.PinnedStrip.Children.Clear();
@@ -1315,6 +1304,7 @@ public partial class MainWindow : Window
             var strip = entry.Pinned ? entry.Group.PinnedStrip : entry.Group.NormalStrip;
             if (entry.Tab.Group is { } shared && labelled.Add((entry.Group, shared)))
                 strip.Children.Add(CreateGroupLabel(shared, entry.Group));
+            entry.Header.Visibility = IsHidden(entry) ? Visibility.Collapsed : Visibility.Visible;
             strip.Children.Add(entry.Header);
         }
         foreach (var group in AllGroups)
@@ -1354,6 +1344,12 @@ public partial class MainWindow : Window
 
     private void Select(TabEntry entry)
     {
+        // Ir a una pestaña de un grupo plegado lo despliega.
+        if (entry.Tab.Group is { Collapsed: true } shared)
+        {
+            shared.Collapsed = false;
+            RebuildStrips();
+        }
         entry.Group.Selected = entry;
         entry.Group.Area.ActiveGroup = entry.Group;
         _activeGroup = entry.Group;
@@ -1374,13 +1370,15 @@ public partial class MainWindow : Window
 
     private void RefreshTabs(bool animate = false)
     {
+        NormalizeOrder();
+        EnsureSelectionVisible();
         RebuildStrips(animate);
         ApplySelection();
     }
 
     private void SelectRelative(int step)
     {
-        var order = VisualOrder(_activeGroup);
+        var order = VisualOrder(_activeGroup).Where(t => !IsHidden(t)).ToList();
         if (order.Count < 2 || ActiveEntry == null) return;
         int index = (order.IndexOf(ActiveEntry) + step + order.Count) % order.Count;
         Select(order[index]);
@@ -1425,9 +1423,16 @@ public partial class MainWindow : Window
         root.GotKeyboardFocus += (_, _) => Activate(group);
 
         // Soltar una pestaña del otro grupo sobre el hueco libre de las franjas la trae al final de este.
-        DragEventHandler dragOver = (_, e) =>
+        DragEventHandler dragOver = (sender, e) =>
         {
             e.Handled = true;
+            if (e.Data.GetData(typeof(GroupDrag)) is GroupDrag drag)
+            {
+                // Los grupos no van en la franja de ancladas.
+                e.Effects = sender == pinnedRow ? DragDropEffects.None : DragDropEffects.Move;
+                if (e.Effects != DragDropEffects.None) MoveGroupToPane(drag, group);
+                return;
+            }
             if (e.Data.GetData(typeof(TabEntry)) is not TabEntry source)
             {
                 e.Effects = DragDropEffects.None;
@@ -1977,6 +1982,7 @@ public partial class MainWindow : Window
             UpdateHeader(entry);
             StyleHeader(entry);   // la pestaña puede haber cambiado a (o desde) una conexión de producción
         }
+        if (tab.Group != null) UpdateGroupLabels();
         // Siempre todo: la pestaña puede no ser la actual y aun así estar a la vista (en la ventana principal
         // mientras el foco está en una flotante, o al revés), y su barra de estado debe reflejar el cambio.
         UpdateChrome();

@@ -1,5 +1,6 @@
 using System.Windows;
 using System.Windows.Controls;
+using System.Windows.Input;
 using System.Windows.Threading;
 
 namespace MySmdb;
@@ -11,6 +12,13 @@ namespace MySmdb;
 public partial class MainWindow
 {
     private const string GroupDialogTitle = "Grupo de sesión";
+
+    /// <summary>Lo que se arrastra al mover una etiqueta: el grupo y el panel donde están sus pestañas.</summary>
+    private sealed class GroupDrag
+    {
+        public required SessionGroup Group { get; init; }
+        public required TabGroup Pane { get; set; }
+    }
 
     /// <summary>Cada cuánto se toca la conexión de los grupos libres, para que el servidor no la cierre.</summary>
     private readonly DispatcherTimer _keepAliveTimer = new() { Interval = TimeSpan.FromMinutes(5) };
@@ -75,9 +83,26 @@ public partial class MainWindow
     private void Join(TabEntry entry, SessionGroup group)
     {
         entry.Pinned = false;   // las pestañas agrupadas no se anclan
+        // Va a continuación de las que el grupo ya tiene en su panel.
+        if (_tabs.LastOrDefault(t => t != entry && t.Group == entry.Group && t.Tab.Group == group) is { } last)
+        {
+            _tabs.Remove(entry);
+            _tabs.Insert(_tabs.IndexOf(last) + 1, entry);
+        }
         entry.Tab.JoinGroup(group);
         group.Collapsed = false;
         GroupsChanged();
+    }
+
+    /// <summary>Devuelve una pestaña recién restaurada a su grupo, creándolo si es la primera que vuelve.</summary>
+    private void RestoreMembership(TabEntry entry, SavedSessionGroup? saved, HashSet<SessionGroup> toCollapse)
+    {
+        if (saved == null || saved.Id.Length == 0 || entry.Tab.IsOffline) return;
+        var group = SessionGroups().FirstOrDefault(g => g.Id == saved.Id && g.Session.Profile == entry.Tab.Profile)
+            ?? NewSessionGroup(saved.Id, saved.Name, saved.Color, entry.Tab.Session);
+        entry.Pinned = false;
+        entry.Tab.JoinGroup(group);
+        if (saved.Collapsed) toCollapse.Add(group);
     }
 
     private void RemoveFromSessionGroup(TabEntry entry)
@@ -137,6 +162,121 @@ public partial class MainWindow
         SaveSessions();
     }
 
+    // ---------- Orden, plegado y arrastre ----------
+
+    private static object? SharedOf(TabEntry entry) => entry.Tab.Group;
+    private static object PaneOf(TabEntry entry) => entry.Group;
+    /// <summary>De un grupo plegado: solo se ve la etiqueta.</summary>
+    private static bool IsHidden(TabEntry entry) => entry.Tab.Group is { Collapsed: true };
+
+    /// <summary>Reúne en cada panel las pestañas de cada grupo.</summary>
+    private void NormalizeOrder()
+    {
+        var ordered = TabOrder.Contiguous(_tabs, SharedOf, PaneOf);
+        _tabs.Clear();
+        _tabs.AddRange(ordered);
+    }
+
+    /// <summary>
+    /// La pestaña visible de cada panel no puede ser de un grupo plegado: se pasa a la más cercana que se vea y,
+    /// si no queda ninguna, se despliega el grupo.
+    /// </summary>
+    private void EnsureSelectionVisible()
+    {
+        foreach (var pane in AllGroups.ToList())
+        {
+            if (pane.Selected is not { } selected || !IsHidden(selected)) continue;
+            var order = VisualOrder(pane);
+            int index = order.IndexOf(selected);
+            pane.Selected = order.Skip(index + 1).FirstOrDefault(t => !IsHidden(t)) ?? order.Take(Math.Max(0, index)).LastOrDefault(t => !IsHidden(t));
+            if (pane.Selected != null) continue;
+            selected.Tab.Group!.Collapsed = false;
+            pane.Selected = selected;
+        }
+    }
+
+    /// <summary>Plegar no puede dejar ningún panel sin pestañas a la vista.</summary>
+    private bool CanCollapse(SessionGroup group) => MembersOf(group).Select(m => m.Group).Distinct()
+        .All(pane => _tabs.Any(t => t.Group == pane && t.Tab.Group != group && !IsHidden(t)));
+
+    private void ToggleCollapsed(SessionGroup group)
+    {
+        if (!group.Collapsed && !CanCollapse(group)) return;
+        group.Collapsed = !group.Collapsed;
+        GroupsChanged();
+        ActiveEntry?.Tab.FocusEditor();
+    }
+
+    private DragDropEffects DragTabOver(TabEntry source, TabEntry target, bool pastMiddle)
+    {
+        // Solo dentro de su misma franja (ancladas o normales), y sin sacar a nadie de su grupo.
+        if (source.Pinned != target.Pinned || (source != target && !TabOrder.CanDrop(source, target, SharedOf, PaneOf)))
+            return DragDropEffects.None;
+        if (!TabOrder.DragTab(_tabs, source, target, pastMiddle, SharedOf, PaneOf)) return DragDropEffects.Move;
+
+        if (source.Group == target.Group)
+        {
+            RebuildStrips(animate: true);
+        }
+        else
+        {
+            // Llega desde el otro panel de la vista dividida o desde otra ventana.
+            MoveToGroup(source, target.Group);
+            RemoveEmptyGroups();
+            RefreshTabs(animate: true);
+            SaveSessions();
+        }
+        return DragDropEffects.Move;
+    }
+
+    private List<TabEntry> BlockOf(GroupDrag drag) => _tabs.Where(t => t.Group == drag.Pane && t.Tab.Group == drag.Group).ToList();
+
+    private DragDropEffects DragGroupOver(GroupDrag drag, TabEntry target, bool pastMiddle)
+    {
+        if (target.Pinned) return DragDropEffects.None;
+        var block = BlockOf(drag);
+        if (!TabOrder.DragBlock(_tabs, block, target, pastMiddle, SharedOf, PaneOf)) return DragDropEffects.Move;
+
+        if (target.Group == drag.Pane) RebuildStrips(animate: true);
+        else MoveBlock(drag, block, target.Group);
+        return DragDropEffects.Move;
+    }
+
+    /// <summary>La etiqueta soltada en el hueco libre de otro panel: su bloque pasa al final de ese panel.</summary>
+    private void MoveGroupToPane(GroupDrag drag, TabGroup pane)
+    {
+        if (drag.Pane == pane) return;
+        var block = BlockOf(drag);
+        if (block.Count == 0) return;
+        _tabs.RemoveAll(block.Contains);
+        _tabs.AddRange(block);
+        MoveBlock(drag, block, pane);
+    }
+
+    private void MoveBlock(GroupDrag drag, List<TabEntry> block, TabGroup pane)
+    {
+        // La que se estaba viendo del bloque sigue siendo la visible al llegar.
+        var seen = block.FirstOrDefault(t => t == drag.Pane.Selected) ?? block[0];
+        foreach (var entry in block) MoveToGroup(entry, pane);
+        pane.Selected = seen;
+        drag.Pane = pane;
+        RemoveEmptyGroups();
+        RefreshTabs(animate: true);
+        SaveSessions();
+    }
+
+    private string LabelText(SessionGroup group)
+    {
+        var members = MembersOf(group);
+        return group.Name + (group.Collapsed ? $"  ▸ {members.Count}" : "") + (members.Any(m => m.Tab.IsRunning) ? " (ejecutando...)" : "");
+    }
+
+    private void UpdateGroupLabels()
+    {
+        foreach (var label in AllGroups.SelectMany(pane => pane.NormalStrip.Children.OfType<Border>()))
+            if (label.Tag is SessionGroup group) ((TextBlock)label.Child).Text = LabelText(group);
+    }
+
     // ---------- Menús y etiqueta ----------
 
     /// <summary>Opciones del submenú "Grupo de sesión" de una pestaña, según su situación en ese momento.</summary>
@@ -180,7 +320,7 @@ public partial class MainWindow
     /// <summary>La etiqueta del grupo que va delante de sus pestañas en un panel.</summary>
     private Border CreateGroupLabel(SessionGroup group, TabGroup pane)
     {
-        var text = new TextBlock { Text = group.Name, FontWeight = FontWeights.SemiBold, VerticalAlignment = VerticalAlignment.Center };
+        var text = new TextBlock { Text = LabelText(group), FontWeight = FontWeights.SemiBold, VerticalAlignment = VerticalAlignment.Center };
         text.SetResourceReference(TextBlock.ForegroundProperty, "Brush.GroupText");
         var label = new Border
         {
@@ -188,8 +328,9 @@ public partial class MainWindow
             CornerRadius = new CornerRadius(4),
             Padding = new Thickness(7, 1, 7, 2),
             Margin = new Thickness(3, 4, 3, 3),
-            ToolTip = $"Grupo de sesión \"{group.Name}\" ({group.Session.Profile.Name}).\nSus pestañas comparten tablas temporales, variables y transacciones.",
+            ToolTip = "",   // se escribe al mostrarlo: depende de cómo estén las pestañas en ese momento
             Tag = group,
+            Cursor = Cursors.Hand,
         };
         label.SetResourceReference(Border.BackgroundProperty, group.ColorKey);
 
@@ -205,13 +346,56 @@ public partial class MainWindow
             colors.Items.Add(item);
         }
         menu.Items.Add(colors);
+        var collapse = Item(group.Collapsed ? "Desplegar" : "Plegar", () => ToggleCollapsed(group));
+        menu.Items.Add(collapse);
         menu.Items.Add(new Separator());
         var ungroup = Item("Desagrupar", () => Ungroup(group));
         menu.Items.Add(ungroup);
         menu.Items.Add(Item("Cerrar las pestañas del grupo", () => CloseSessionGroup(group)));
-        menu.Opened += (_, _) => ungroup.IsEnabled = group.Session.Owner == null;
+        menu.Opened += (_, _) =>
+        {
+            ungroup.IsEnabled = group.Session.Owner == null;
+            collapse.IsEnabled = group.Collapsed || CanCollapse(group);
+        };
         MenuIcons.Apply(menu);
         label.ContextMenu = menu;
+
+        label.ToolTipOpening += (_, _) => label.ToolTip =
+            $"Grupo de sesión \"{group.Name}\" ({group.Session.Profile.Name}).\nSus pestañas comparten tablas temporales, variables y transacciones.\n"
+            + (group.Collapsed || CanCollapse(group) ? "Clic: plegar o desplegar." : "No se puede plegar: el panel se quedaría sin pestañas a la vista.")
+            + " Clic derecho: más opciones.";
+
+        // Un clic pliega o despliega; arrastrar mueve todas las pestañas del grupo.
+        Point? pressed = null;
+        label.MouseLeftButtonDown += (_, e) =>
+        {
+            e.Handled = true;
+            pressed = e.GetPosition(this);
+        };
+        label.MouseLeftButtonUp += (_, _) =>
+        {
+            if (pressed == null) return;
+            pressed = null;
+            ToggleCollapsed(group);
+        };
+        label.MouseLeave += (_, _) => { if (Mouse.LeftButton != MouseButtonState.Pressed) pressed = null; };
+        label.MouseMove += (_, e) =>
+        {
+            if (pressed is not { } start || e.LeftButton != MouseButtonState.Pressed) return;
+            var delta = e.GetPosition(this) - start;
+            if (Math.Abs(delta.X) < SystemParameters.MinimumHorizontalDragDistance
+                && Math.Abs(delta.Y) < SystemParameters.MinimumVerticalDragDistance) return;
+            pressed = null;
+            label.Opacity = 0.5;
+            try
+            {
+                DragDrop.DoDragDrop(label, new DataObject(typeof(GroupDrag), new GroupDrag { Group = group, Pane = pane }), DragDropEffects.Move);
+            }
+            finally
+            {
+                label.Opacity = 1;
+            }
+        };
         return label;
     }
 }

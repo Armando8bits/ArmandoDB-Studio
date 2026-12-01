@@ -220,6 +220,108 @@ public class SessionGroupTests
         groups.CloseAll();
     });
 
+    [Fact]
+    public void Las_pestanas_de_un_grupo_quedan_seguidas_y_plegadas_no_se_visitan() => Ui.Run(async () =>
+    {
+        using var db = new SqliteDb();
+        var groups = new Groups(db.Profile);
+        QueryTab a = groups.NewTab(), b = groups.NewTab(), c = groups.NewTab(), d = groups.NewTab();
+        var group = groups.Create(a);
+        groups.Add(c, group);
+        Assert.Equal(new[] { a, c, b, d }, groups.Main.Tabs);
+
+        groups.Main.Call("Select", groups.Entry(c));
+        groups.Main.Call("ToggleCollapsed", group);
+        Assert.True(group.Collapsed);
+        Assert.Equal(new[] { false, false, true, true }, groups.Main.Tabs.Select(groups.Main.IsShown));
+        Assert.Same(b, groups.Main.Selected);   // la más cercana que se ve
+
+        // Ctrl+Tab salta las plegadas.
+        groups.Main.Call("SelectRelative", 1);
+        Assert.Same(d, groups.Main.Selected);
+        groups.Main.Call("SelectRelative", 1);
+        Assert.Same(b, groups.Main.Selected);
+
+        // Ir a una pestaña plegada despliega el grupo.
+        groups.Main.Call("Select", groups.Entry(a));
+        Assert.False(group.Collapsed);
+        Assert.All(groups.Main.Tabs, tab => Assert.True(groups.Main.IsShown(tab)));
+
+        // Cerrar la última que se veía junto a un grupo plegado lo despliega: no queda el panel sin pestañas.
+        groups.Main.Call("Select", groups.Entry(b));
+        groups.Main.Call("ToggleCollapsed", group);
+        groups.Main.Call("CloseTab", groups.Entry(d), false);
+        groups.Main.Call("CloseTab", groups.Entry(b), false);
+        Assert.False(group.Collapsed);
+        Assert.Contains(groups.Main.Selected, new[] { a, c });
+
+        // Y si todo lo que hay es el grupo, no se puede plegar.
+        groups.Main.Call("ToggleCollapsed", group);
+        Assert.False(group.Collapsed);
+        groups.CloseAll();
+    });
+
+    [Fact]
+    public void Los_grupos_se_recuerdan_al_volver_a_abrir_con_una_sesion_nueva() => Ui.Run(async () =>
+    {
+        using var db = new SqliteDb();
+        // Nombre propio para no mezclar su sesión guardada con la de otras pruebas.
+        var profile = new ConnectionProfile { Kind = DbKind.Sqlite, FilePath = db.Profile.FilePath, Database = "main", Alias = "grupos-" + Guid.NewGuid().ToString("N")[..8] };
+        var before = new Groups(profile);
+        QueryTab first = before.NewTab(), alone = before.NewTab(), second = before.NewTab();
+        await Run(first, "CREATE TEMP TABLE marca (n INTEGER);");
+        // Escrito como a mano: queda sin guardar, y por eso se recupera al volver.
+        foreach (var tab in new[] { first, alone, second }) tab.SqlEditor.Document.Insert(0, "-- consulta\n");
+        var group = before.Create(first);
+        before.Add(second, group);
+        group.Name = "Reporte";
+        group.Color = 5;
+        before.Main.Call("Select", before.Entry(alone));
+        before.Main.Call("ToggleCollapsed", group);
+        before.Main.Call("Window_Closing", null, new System.ComponentModel.CancelEventArgs());
+
+        var after = new Groups(profile);
+        Assert.True((bool)after.Main.Call("RestoreSession", profile, "main", null)!);
+
+        var tabs = after.Main.Tabs;
+        Assert.Equal(3, tabs.Count);
+        var restored = tabs[0].Group!;
+        Assert.Equal(("Reporte", 5, true, group.Id), (restored.Name, restored.Color, restored.Collapsed, restored.Id));
+        Assert.Same(restored, tabs[1].Group);
+        Assert.Null(tabs[2].Group);
+        Assert.Same(tabs[0].Session, tabs[1].Session);
+        Assert.NotSame(tabs[0].Session, tabs[2].Session);
+        Assert.Same(tabs[2], after.Main.Selected);                   // la visible no es de un grupo plegado
+        Assert.Equal(Failed, await Run(tabs[0], "SELECT * FROM marca;"));   // la sesión empieza vacía
+        after.CloseAll();
+    });
+
+    [Fact]
+    public void Al_volver_a_conectar_las_pestanas_recuperan_su_grupo() => Ui.Run(async () =>
+    {
+        using var db = new SqliteDb();
+        using var folder = new TempFolder();
+        var profile = new ConnectionProfile { Kind = DbKind.Sqlite, FilePath = db.Profile.FilePath, Database = "main", Alias = "reconectar-" + Guid.NewGuid().ToString("N")[..8] };
+        var groups = new Groups(profile);
+        QueryTab first = groups.NewTab(), second = groups.NewTab();
+        first.SaveFile(folder.File("uno.sql"));
+        second.SaveFile(folder.File("dos.sql"));
+        var group = groups.Create(first);
+        groups.Add(second, group);
+
+        await (Task)groups.Main.Call("DisconnectAsync", profile)!;
+        Assert.All(groups.Main.Tabs, tab => Assert.Null(tab.Group));
+
+        groups.Main.AddConnection(profile, "main");
+        groups.Main.Call("RestoreSession", profile, "main", null);
+
+        Assert.Equal(2, groups.Main.Tabs.Count);
+        Assert.NotNull(first.Group);
+        Assert.Same(first.Group, second.Group);
+        Assert.Same(first.Session, second.Session);
+        groups.CloseAll();
+    });
+
     [LocalDbFact]
     public void Si_la_sesion_del_grupo_se_cae_la_siguiente_pestana_que_ejecute_lo_avisa() => Ui.Run(async () =>
     {
