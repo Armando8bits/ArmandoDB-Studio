@@ -71,6 +71,54 @@ public class SqlSplitterTests
         Assert.Equal(new[] { "SELECT a,\n  -- b; c\n  d\nFROM t" }, Texts("SELECT a,\n  --b; c\n  d\nFROM t;", DbKind.MySql));
     }
 
+    /// <summary>Un "--" que abre línea dentro de algo entrecomillado o de un bloque no es un comentario: no se toca.</summary>
+    [Theory]
+    [InlineData("SELECT 'uno\n--dos' AS x")]
+    [InlineData("SELECT \"uno\n--dos\" AS x")]
+    [InlineData("SELECT `uno\n--dos` FROM t")]
+    [InlineData("SELECT 'it''s\n--dos; ' AS x")]
+    [InlineData(@"SELECT 'escapada \'
+--dos; ' AS x")]
+    [InlineData("SELECT /*\n--dos; */ 1")]
+    public void MySql_dos_guiones_dentro_de_una_cadena_o_de_un_bloque_no_se_tocan(string sql)
+    {
+        Assert.Equal(new[] { sql.Replace("\r\n", "\n") }, Texts(sql.Replace("\r\n", "\n") + ";", DbKind.MySql));
+    }
+
+    [Theory]
+    [InlineData("SELECT 2\r\n--fin", "SELECT 2\r\n-- fin")]
+    [InlineData("--inicio\r\nSELECT 2;\r\n--fin\r\n", "SELECT 2")]
+    [InlineData("SELECT 2\n--", "SELECT 2\n--")]                  // nada detrás: ya es un comentario válido
+    [InlineData("SELECT 2\n---- raya", "SELECT 2\n-- -- raya")]
+    [InlineData("SELECT 2\n\t--tabulado", "SELECT 2\n\t-- tabulado")]
+    public void MySql_comentarios_sin_espacio_en_los_bordes(string sql, string expected)
+    {
+        Assert.Equal(new[] { expected }, Texts(sql, DbKind.MySql));
+    }
+
+    [Fact]
+    public void MySql_un_punto_y_coma_tras_dos_guiones_a_mitad_de_linea_si_separa()
+    {
+        // A mitad de línea "--x" no es comentario: el ';' que sigue cuenta, como en el servidor.
+        Assert.Equal(new[] { "SELECT 1 --x", "SELECT 2" }, Texts("SELECT 1 --x; SELECT 2", DbKind.MySql));
+    }
+
+    [Fact]
+    public void MySql_dentro_de_un_procedimiento_el_comentario_sin_espacio_tambien_se_corrige()
+    {
+        var statements = Texts("DELIMITER $$\nCREATE PROCEDURE p()\nBEGIN\n  --nota $$ no cierra\n  SELECT 1;\nEND$$\n", DbKind.MySql);
+        Assert.Equal("CREATE PROCEDURE p()\nBEGIN\n  -- nota $$ no cierra\n  SELECT 1;\nEND", Assert.Single(statements));
+    }
+
+    [Theory]
+    [InlineData(DbKind.Sqlite)]
+    [InlineData(DbKind.SqlServer)]
+    [InlineData(DbKind.Sybase)]
+    public void En_otros_motores_el_texto_de_los_comentarios_no_se_modifica(DbKind kind)
+    {
+        Assert.Equal(new[] { "SELECT 1\n--nota\nFROM t" }, Texts("SELECT 1\n--nota\nFROM t", kind));
+    }
+
     [Fact]
     public void MySql_el_comentario_ejecutable_cuenta_como_sentencia()
     {

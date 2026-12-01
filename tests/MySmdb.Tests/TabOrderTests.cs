@@ -62,6 +62,58 @@ public class TabOrderTests
         Assert.Equal(after, Names(tabs));
     }
 
+    /// <summary>
+    /// Miles de arrastres al azar: pase lo que pase, no se pierde ni se duplica ninguna pestaña y las de cada
+    /// grupo siguen juntas en su panel. Semilla fija: un fallo se puede repetir.
+    /// </summary>
+    [Fact]
+    public void Arrastres_al_azar_no_pierden_pestanas_ni_separan_grupos()
+    {
+        var random = new Random(20261130);
+        string?[] shared = { null, null, "G", "H", "I" };
+        string[] panes = { "izq", "der" };
+        for (int round = 0; round < 500; round++)
+        {
+            var tabs = Enumerable.Range(0, random.Next(1, 12))
+                .Select(i => new Tab("t" + i, shared[random.Next(shared.Length)], panes[random.Next(panes.Length)])).ToList();
+            tabs = TabOrder.Contiguous(tabs, GroupOf, PaneOf);
+            var names = tabs.Select(t => t.Name).Order().ToList();
+
+            for (int step = 0; step < 40; step++)
+            {
+                var source = tabs[random.Next(tabs.Count)];
+                var target = tabs[random.Next(tabs.Count)];
+                bool pastMiddle = random.Next(2) == 0, dragLabel = source.Group != null && random.Next(3) == 0;
+                var before = tabs.ToList();
+                var block = dragLabel ? tabs.Where(t => t.Group == source.Group && t.Pane == source.Pane).ToList() : new List<Tab> { source };
+
+                bool moved = dragLabel
+                    ? TabOrder.DragBlock(tabs, block, target, pastMiddle, GroupOf, PaneOf)
+                    : TabOrder.DragTab(tabs, source, target, pastMiddle, GroupOf, PaneOf);
+                string what = $"ronda {round}, paso {step}: {source} sobre {target} ({(dragLabel ? "etiqueta" : "pestaña")}, {pastMiddle})\n{string.Join(", ", before)}";
+
+                Assert.True(names.SequenceEqual(tabs.Select(t => t.Name).Order()), "Se perdió o duplicó una pestaña. " + what);
+                if (!moved) Assert.True(before.SequenceEqual(tabs), "Dijo que no movió nada y cambió el orden. " + what);
+
+                // Lo que hace la ventana: pasar lo arrastrado al panel de destino y reunir los grupos.
+                if (moved && source.Pane != target.Pane)
+                    foreach (var item in block) tabs[tabs.IndexOf(item)] = item with { Pane = target.Pane };
+                else if (moved)
+                    Assert.True(TabOrder.Contiguous(tabs, GroupOf, PaneOf).SequenceEqual(tabs), "Un grupo quedó partido. " + what);
+                tabs = TabOrder.Contiguous(tabs, GroupOf, PaneOf);
+            }
+        }
+    }
+
+    [Fact]
+    public void Sin_pestanas_o_sin_bloque_no_hace_nada()
+    {
+        Assert.Empty(TabOrder.Contiguous(new List<Tab>(), GroupOf, PaneOf));
+        var tabs = Tabs("a b");
+        Assert.False(TabOrder.DragBlock(tabs, new List<Tab>(), tabs[0], true, GroupOf, PaneOf));
+        Assert.Equal("a b", Names(tabs));
+    }
+
     [Theory]
     [InlineData("a:G b:G c d", "c", true, "c a b d")]
     [InlineData("a:G b:G c d", "d", true, "c d a b")]

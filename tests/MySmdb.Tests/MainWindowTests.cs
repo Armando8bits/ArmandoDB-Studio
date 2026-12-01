@@ -168,6 +168,59 @@ public class MainWindowTests
     });
 
     [Fact]
+    public void Las_opciones_guardadas_sin_las_barras_las_dejan_a_la_vista()
+    {
+        // Un archivo de opciones de una versión anterior (o recortado a mano) no puede dejar la ventana sin menú.
+        var old = System.Text.Json.JsonSerializer.Deserialize<AppSettings>("""{ "ShowExplorer": false }""")!;
+        Assert.Equal((true, true, false), (old.ShowMenuBar, old.ShowToolBar, old.ShowExplorer));
+    }
+
+    [Theory]
+    [InlineData(System.Windows.Input.Key.A, "_Archivo")]
+    [InlineData(System.Windows.Input.Key.E, "_Editar")]
+    [InlineData(System.Windows.Input.Key.C, "_Consulta")]
+    [InlineData(System.Windows.Input.Key.V, "_Ventana")]
+    [InlineData(System.Windows.Input.Key.H, "_Herramientas")]
+    [InlineData(System.Windows.Input.Key.Y, "A_yuda")]
+    [InlineData(System.Windows.Input.Key.Z, null)]
+    [InlineData(System.Windows.Input.Key.F4, null)]        // Alt+F4 sigue cerrando la ventana
+    [InlineData(System.Windows.Input.Key.Left, null)]      // Alt+flecha sigue dividiendo la vista
+    [InlineData(System.Windows.Input.Key.Enter, null)]
+    public void Alt_y_una_letra_abren_solo_el_menu_de_esa_letra(System.Windows.Input.Key key, string? menu) => Ui.Run(() =>
+    {
+        var found = (System.Windows.Controls.MenuItem?)new MainWindowHarness().Call("MenuFor", key);
+        Assert.Equal(menu, found?.Header);
+    });
+
+    [Fact]
+    public void El_menu_ensenado_con_Alt_vuelve_a_ocultarse_pero_el_fijo_no() => Ui.Run(async () =>
+    {
+        var settings = AppSettings.Current;
+        bool previous = settings.ShowMenuBar;
+        try
+        {
+            foreach (bool pinned in new[] { false, true })
+            {
+                settings.ShowMenuBar = pinned;
+                var main = new MainWindowHarness();
+                var menu = (System.Windows.UIElement)main.Window.FindName("MainMenu");
+                main.Call("PeekMenu");
+                Assert.Equal(System.Windows.Visibility.Visible, menu.Visibility);
+
+                main.Call("HideMenuWhenUnused");   // ya nadie lo usa: ni foco ni submenús abiertos
+                await Ui.Settle();
+
+                Assert.Equal(pinned ? System.Windows.Visibility.Visible : System.Windows.Visibility.Collapsed, menu.Visibility);
+                Assert.Equal(pinned, settings.ShowMenuBar);   // enseñarlo no cambia la preferencia
+            }
+        }
+        finally
+        {
+            settings.ShowMenuBar = previous;
+        }
+    });
+
+    [Fact]
     public void Salir_no_pide_guardar_y_los_cambios_vuelven_al_abrir_otra_vez() => Ui.Run(async () =>
     {
         using var db = new SqliteDb();

@@ -51,15 +51,22 @@ public partial class MainWindow
     {
         if (entry.Tab.IsOffline || entry.Tab.Group != null) return null;
 
+        var used = SessionGroups().Select(g => g.Color).ToHashSet();
+        int color = Enumerable.Range(0, SessionGroup.ColorNames.Length)
+            .FirstOrDefault(c => !used.Contains(c), SessionGroups().Count % SessionGroup.ColorNames.Length);
+
+        var group = NewSessionGroup(Guid.NewGuid().ToString("N")[..8], FreeGroupName(), color, entry.Tab.Session);
+        Join(entry, group);
+        return group;
+    }
+
+    /// <summary>El primer "Grupo N" que no esté en uso.</summary>
+    private string FreeGroupName()
+    {
         var names = SessionGroups().Select(g => g.Name).ToHashSet(StringComparer.OrdinalIgnoreCase);
         int number = 1;
         while (names.Contains($"Grupo {number}")) number++;
-        var used = SessionGroups().Select(g => g.Color).ToHashSet();
-        int color = Enumerable.Range(0, SessionGroup.ColorNames.Length).FirstOrDefault(c => !used.Contains(c), (number - 1) % SessionGroup.ColorNames.Length);
-
-        var group = NewSessionGroup(Guid.NewGuid().ToString("N")[..8], $"Grupo {number}", color, entry.Tab.Session);
-        Join(entry, group);
-        return group;
+        return $"Grupo {number}";
     }
 
     private SessionGroup NewSessionGroup(string id, string name, int color, QuerySession session)
@@ -97,9 +104,11 @@ public partial class MainWindow
     /// <summary>Devuelve una pestaña recién restaurada a su grupo, creándolo si es la primera que vuelve.</summary>
     private void RestoreMembership(TabEntry entry, SavedSessionGroup? saved, HashSet<SessionGroup> toCollapse)
     {
-        if (saved == null || saved.Id.Length == 0 || entry.Tab.IsOffline) return;
+        // El archivo de sesiones puede estar editado o dañado: sin identificador no hay grupo; lo demás se repone.
+        if (saved == null || string.IsNullOrEmpty(saved.Id) || entry.Tab.IsOffline) return;
         var group = SessionGroups().FirstOrDefault(g => g.Id == saved.Id && g.Session.Profile == entry.Tab.Profile)
-            ?? NewSessionGroup(saved.Id, saved.Name, saved.Color, entry.Tab.Session);
+            ?? NewSessionGroup(saved.Id, string.IsNullOrWhiteSpace(saved.Name) ? FreeGroupName() : saved.Name,
+                Math.Clamp(saved.Color, 0, SessionGroup.ColorNames.Length - 1), entry.Tab.Session);
         entry.Pinned = false;
         entry.Tab.JoinGroup(group);
         if (saved.Collapsed) toCollapse.Add(group);

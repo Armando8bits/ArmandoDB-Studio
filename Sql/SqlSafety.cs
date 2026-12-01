@@ -22,6 +22,13 @@ public static class SqlSafety
     private static string CodeOnly(string sql, DbKind kind) =>
         (kind == DbKind.MySql ? MySqlNotCode : NotCode).Replace(sql, " ");
 
+    // MySQL ejecuta lo que va en "/*! ... */" (y MariaDB, además, en "/*M! ... */"), aunque parezca un comentario.
+    private static readonly Regex ExecutableComment = new(@"/\*M?!\d*");
+
+    /// <summary>Como <see cref="CodeOnly"/>, pero contando como código lo de los comentarios ejecutables de MySQL.</summary>
+    private static string ExecutedCode(string sql, DbKind kind) =>
+        CodeOnly(kind == DbKind.MySql ? ExecutableComment.Replace(sql, " ") : sql, kind);
+
     private static readonly Regex With = new(@"^\s*WITH\b", RegexOptions.IgnoreCase);
     // Una expresión de tabla común hasta su paréntesis de apertura: nombre [(columnas)] AS [[NOT] MATERIALIZED] (
     // El nombre puede faltar: si iba entre comillas o corchetes, CodeOnly ya lo quitó.
@@ -89,7 +96,7 @@ public static class SqlSafety
             string code = CodeOnly(statement.Text, kind);
             string main = MainStatement(code);
             bool reads = (tsql ? TSqlReadStart : ReadStart).IsMatch(main)
-                && (Describes.IsMatch(main) || !WriteAnywhere.IsMatch(code));
+                && (Describes.IsMatch(main) || !WriteAnywhere.IsMatch(ExecutedCode(statement.Text, kind)));
             if (reads) continue;
 
             string first = statement.Text.Trim().Split('\n')[0].Trim();
@@ -109,15 +116,19 @@ public static class SqlSafety
         bool dangerous = true, bool productionWrites = true)
     {
         var warnings = new List<string>();
+        string? Reason(string code) =>
+            dangerous && UpdateOrDelete.IsMatch(code) && !Where.IsMatch(code) ? "sin WHERE: afecta a TODAS las filas"
+            : dangerous && DropOrTruncate.IsMatch(code) ? "elimina objetos o datos de forma irreversible"
+            : production && productionWrites && Write.IsMatch(code) ? "modifica datos o estructura"
+            : null;
+
         foreach (var statement in statements)
         {
             string text = statement.Text;
-            string code = MainStatement(CodeOnly(text, kind));
-            string? reason =
-                dangerous && UpdateOrDelete.IsMatch(code) && !Where.IsMatch(code) ? "sin WHERE: afecta a TODAS las filas"
-                : dangerous && DropOrTruncate.IsMatch(code) ? "elimina objetos o datos de forma irreversible"
-                : production && productionWrites && Write.IsMatch(code) ? "modifica datos o estructura"
-                : null;
+            // Se mira de las dos formas y basta con que una avise: un comentario ejecutable puede llevar la
+            // sentencia entera, pero un WHERE que solo está dentro de uno no es seguro que el servidor lo aplique.
+            string? reason = Reason(MainStatement(CodeOnly(text, kind)))
+                ?? Reason(MainStatement(ExecutedCode(text, kind).TrimStart()));
             if (reason == null) continue;
 
             string first = text.Split('\n')[0].Trim();

@@ -1,5 +1,4 @@
-using System.Reflection;
-using ICSharpCode.AvalonEdit;
+using static MySmdb.Tests.SessionRuns;
 
 namespace MySmdb.Tests;
 
@@ -7,49 +6,6 @@ namespace MySmdb.Tests;
 [Collection("Ejecución de consultas")]   // cambian ajustes comunes de ejecución: no en paralelo
 public class SessionGroupTests
 {
-    private const BindingFlags Private = BindingFlags.Instance | BindingFlags.NonPublic;
-
-    /// <summary>Una consulta que tarda hasta que se cancele.</summary>
-    private const string Endless = "WITH RECURSIVE c(x) AS (SELECT 1 UNION ALL SELECT x + 1 FROM c WHERE x < 500000000) SELECT COUNT(*) FROM c;";
-
-    /// <summary>La ventana principal con una conexión y las preguntas contestadas por la prueba.</summary>
-    private sealed class Groups
-    {
-        public MainWindowHarness Main { get; } = new();
-        public List<string> Questions { get; } = new();
-        public bool Answer { get; set; } = true;
-        private readonly ConnectionProfile _profile;
-
-        public Groups(ConnectionProfile profile)
-        {
-            _profile = profile;
-            Main.AddConnection(profile, profile.Database ?? "main");
-            typeof(MainWindow).GetField("_confirmSession", Private)!.SetValue(Main.Window,
-                (Func<string, bool>)(question => { Questions.Add(question); return Answer; }));
-        }
-
-        public QueryTab NewTab(string? database = null) => (QueryTab)Main.Call("AddTab", _profile, database ?? _profile.Database ?? "main", null)!;
-        public object Entry(QueryTab tab) => Main.Entry(tab);
-        public SessionGroup Create(QueryTab tab) => (SessionGroup)Main.Call("CreateSessionGroup", Entry(tab))!;
-        public void Add(QueryTab tab, SessionGroup group) => Main.Call("AddToSessionGroup", Entry(tab), group);
-        public void Remove(QueryTab tab) => Main.Call("RemoveFromSessionGroup", Entry(tab));
-        public void CloseAll()
-        {
-            foreach (var tab in Main.Tabs) { tab.Cancel(); tab.Close(); }
-        }
-    }
-
-    private static async Task<string> Run(QueryTab tab, string sql)
-    {
-        tab.SetText(sql);
-        await tab.ExecuteAsync();
-        return tab.StatusText;
-    }
-
-    private static string MessagesOf(QueryTab tab) => ((TextEditor)typeof(QueryTab).GetField("Messages", Private)!.GetValue(tab)!).Text;
-
-    private const string Ok = "Consulta ejecutada correctamente.", Failed = "Consulta finalizada con errores.";
-
     [Fact]
     public void Una_tabla_temporal_se_ve_desde_las_pestanas_de_su_grupo_y_no_desde_las_demas() => Ui.Run(async () =>
     {
@@ -345,7 +301,7 @@ public class SessionGroupTests
             await Run(first, "SELECT @@SPID AS sesion;");
             await LocalDb.Query("master", $"KILL {Convert.ToInt32(FirstCell(first))}");
             await group.Session.KeepAliveAsync();
-            Assert.False(group.Session.IsOpen);
+            Assert.Null(group.Session.Connection);   // la comprobación la suelta, no se queda con una conexión muerta
 
             Assert.Equal(Failed, await Run(second, "SELECT * FROM #marca;"));
             Assert.Contains("se volvió a abrir sola", MessagesOf(second));
@@ -356,10 +312,4 @@ public class SessionGroupTests
             QuerySession.IdleCheckSeconds = previous;
         }
     });
-
-    private static object? FirstCell(QueryTab tab)
-    {
-        var grids = (List<System.Windows.Controls.DataGrid>)typeof(QueryTab).GetField("_grids", Private)!.GetValue(tab)!;
-        return ((List<object?[]>)grids[0].ItemsSource)[0][0];
-    }
 }

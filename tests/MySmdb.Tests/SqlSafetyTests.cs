@@ -69,6 +69,70 @@ public class SqlSafetyTests
         Assert.Empty(Review(sql));
     }
 
+    [Theory]
+    [InlineData("DELETE FROM t WHERE x = '--'")]
+    [InlineData("DELETE FROM t WHERE x = '#'")]
+    [InlineData("DELETE FROM t -- it's\nWHERE id = 1")]
+    [InlineData("DELETE FROM t /* # ' */ WHERE id = 1")]
+    [InlineData("UPDATE t SET a = '-- ' WHERE id = 1")]
+    [InlineData("DELETE FROM `a#b` WHERE id = 1")]
+    public void MySql_comillas_y_comentarios_cruzados_no_inventan_avisos(string sql)
+    {
+        Assert.Empty(Review(sql));
+    }
+
+    [Theory]
+    [InlineData("UPDATE t SET a = 'where' # x")]
+    [InlineData("DELETE FROM t # '\n")]
+    [InlineData("DELETE FROM t -- /*\n# */ where id = 1")]
+    public void MySql_comillas_dentro_de_un_comentario_no_esconden_que_falta_el_WHERE(string sql)
+    {
+        Assert.Contains("sin WHERE", Assert.Single(Review(sql)));
+    }
+
+    [Theory]
+    [InlineData("/*!40000 DROP DATABASE ventas */", "irreversible")]
+    [InlineData("/*! DELETE FROM t */", "sin WHERE")]
+    [InlineData("/*! TRUNCATE TABLE t */", "irreversible")]
+    [InlineData("DELETE FROM t /*! WHERE id = 1 */", "sin WHERE")]   // no es seguro que el servidor aplique ese WHERE
+    public void MySql_lo_peligroso_dentro_de_un_comentario_ejecutable_tambien_avisa(string sql, string reason)
+    {
+        Assert.Contains(reason, Assert.Single(Review(sql)));
+    }
+
+    [Theory]
+    [InlineData("/*!40101 SET NAMES utf8 */")]
+    [InlineData("UPDATE t SET a = 1 /*!50100 , b = 2 */ WHERE id = 1")]
+    public void MySql_un_comentario_ejecutable_inofensivo_no_avisa(string sql)
+    {
+        Assert.Empty(Review(sql));
+    }
+
+    /// <summary>
+    /// MySQL ejecuta lo que va en "/*! ... */" (y MariaDB, además, "/*M! ... */"): en el modo de solo lectura no
+    /// puede pasar por un comentario cualquiera.
+    /// </summary>
+    [Theory]
+    [InlineData("SELECT * FROM t /*! INTO OUTFILE '/tmp/x' */")]
+    [InlineData("SELECT * FROM t /*!50100 FOR UPDATE */")]
+    [InlineData("SELECT * FROM t /*M! INTO OUTFILE '/tmp/x' */")]
+    [InlineData("SELECT 1\n/*!\n   INTO @v\n*/")]
+    public void MySql_lo_que_escribe_dentro_de_un_comentario_ejecutable_no_es_de_solo_lectura(string sql)
+    {
+        Assert.Single(NotReadOnly(sql));
+    }
+
+    [Theory]
+    [InlineData("SELECT /*!40001 SQL_NO_CACHE */ * FROM t")]
+    [InlineData("SELECT /*+ MAX_EXECUTION_TIME(1000) */ * FROM t")]
+    [InlineData("SELECT * FROM t /* INTO OUTFILE: esto sí es un comentario */")]
+    [InlineData("SELECT '/*! INTO x */' AS texto")]
+    [InlineData("SELECT 1 # insert into x")]
+    public void MySql_lo_que_solo_parece_escribir_sigue_siendo_de_solo_lectura(string sql)
+    {
+        Assert.Empty(NotReadOnly(sql));
+    }
+
     [Fact]
     public void TSql_la_almohadilla_de_una_tabla_temporal_no_es_un_comentario()
     {
