@@ -29,7 +29,7 @@ public static class MenuIcons
         ("Duplicar vista a la derecha", ExplorerIcon.SplitSide), ("Duplicar vista abajo", ExplorerIcon.SplitStack),
         ("Duplicar vista en una ventana", ExplorerIcon.Float),
         ("Dividir: izquierda", ExplorerIcon.SplitSide), ("Dividir: arriba", ExplorerIcon.SplitStack),
-        ("Mover pestaña al otro grupo", ExplorerIcon.MoveGroup), ("Mover al otro grupo", ExplorerIcon.MoveGroup),
+        ("Mover pestaña al otro panel", ExplorerIcon.MoveGroup), ("Mover al otro panel", ExplorerIcon.MoveGroup),
         ("Quitar la división", ExplorerIcon.Unsplit),
         ("Mover la pestaña a una ventana", ExplorerIcon.Float), ("Mover a una ventana", ExplorerIcon.Float),
         ("Devolver", ExplorerIcon.DockBack),

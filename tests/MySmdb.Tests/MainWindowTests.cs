@@ -22,14 +22,16 @@ internal sealed class MainWindowHarness
         typeof(MainWindow).GetMethods(Private).Single(m => m.Name == method && m.GetParameters().Length == args.Length).Invoke(Window, args);
 
     /// <summary>Las pestañas abiertas, en orden.</summary>
-    public List<QueryTab> Tabs
-    {
-        get
-        {
-            var entries = (IEnumerable)typeof(MainWindow).GetField("_tabs", Private)!.GetValue(Window)!;
-            return entries.Cast<object>().Select(e => (QueryTab)e.GetType().GetProperty("Tab")!.GetValue(e)!).ToList();
-        }
-    }
+    public List<QueryTab> Tabs => Entries.Select(TabOf).ToList();
+
+    /// <summary>La entrada (privada) de la ventana para esa pestaña, para pasarla a sus operaciones.</summary>
+    public object Entry(QueryTab tab) => Entries.Single(e => TabOf(e) == tab);
+
+    public bool IsPinned(QueryTab tab) => (bool)Entry(tab).GetType().GetProperty("Pinned")!.GetValue(Entry(tab))!;
+
+    private IEnumerable<object> Entries => ((IEnumerable)typeof(MainWindow).GetField("_tabs", Private)!.GetValue(Window)!).Cast<object>();
+
+    private static QueryTab TabOf(object entry) => (QueryTab)entry.GetType().GetProperty("Tab")!.GetValue(entry)!;
 }
 
 /// <summary>Flechas arriba y abajo en la primera y la última línea del editor.</summary>

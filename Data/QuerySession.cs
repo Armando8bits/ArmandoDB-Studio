@@ -46,6 +46,8 @@ public sealed class QuerySession
     public IReadOnlyCollection<QueryTab> Members => _members;
     /// <summary>Registro donde anotar los mensajes del servidor (PRINT de SQL Server) de la ejecución en curso.</summary>
     public StringBuilder? ServerMessages { get; set; }
+    /// <summary>La conexión quedó libre.</summary>
+    public event Action? Released;
 
     public void Attach(QueryTab tab) => _members.Add(tab);
 
@@ -70,6 +72,7 @@ public sealed class QuerySession
         _lastUsed = Environment.TickCount64;
         // Todas se cerraron mientras se ejecutaba: lo que se haya abierto entre tanto ya no lo usa nadie.
         if (_members.Count == 0) _ = CloseAsync();
+        Released?.Invoke();
     }
 
     /// <summary>

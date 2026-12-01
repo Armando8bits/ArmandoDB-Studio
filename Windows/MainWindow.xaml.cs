@@ -23,6 +23,8 @@ public partial class MainWindow : Window
         public required Border Header { get; init; }
         public required TextBlock Title { get; init; }
         public required Button PinButton { get; init; }
+        /// <summary>Línea inferior del color de su grupo de sesión.</summary>
+        public required Border GroupMark { get; init; }
         public bool Pinned { get; set; }
         public required TabGroup Group { get; set; }
     }
@@ -132,6 +134,7 @@ public partial class MainWindow : Window
         ConfirmDangerousItem.IsChecked = AppSettings.Current.ConfirmDangerous;
         ConfirmProductionItem.IsChecked = AppSettings.Current.ConfirmProductionWrites;
         InitializeBars();
+        InitializeSessionGroups();
         Theme.Changed += Theme_Changed;
         // Al volver a la aplicación se da por visto el aviso de una consulta larga que falló.
         Activated += (_, _) =>
@@ -550,10 +553,21 @@ public partial class MainWindow : Window
     {
         if (_syncingCombo || Current is not { } tab || DatabaseCombo.SelectedItem is not DbTarget target) return;
         if (target.Profile == tab.Profile)
+        {
             await tab.ChangeDatabaseAsync(target.Database);
+        }
+        else if (tab.Group is { } group && !_confirmSession(
+                     $"Cambiar \"{NameOf(tab)}\" a otra conexión la saca del grupo de sesión \"{group.Name}\".\n\n¿Continuar?"))
+        {
+            UpdateChrome();   // el desplegable vuelve a lo que la pestaña tiene
+            return;
+        }
         else
+        {
             // Otra conexión: la pestaña (con su texto) pasa a ejecutarse contra ella.
             await tab.ChangeConnectionAsync(target.Profile, target.Database);
+            RefreshTabs();
+        }
         SaveSessions();
         tab.FocusEditor();
     }
@@ -932,7 +946,7 @@ public partial class MainWindow : Window
         if (root != null) Explorer.Items.Remove(root);
         _databases.Remove(profile);
         SshTunnels.Close(profile);
-        UpdateChrome();
+        RefreshTabs();   // sin conexión ya no hay grupos de sesión
     }
 
     // ---------- Sesiones ----------
@@ -1099,15 +1113,20 @@ public partial class MainWindow : Window
         panel.Children.Add(pin);
         panel.Children.Add(close);
 
+        var mark = new Border { Height = 3, VerticalAlignment = VerticalAlignment.Bottom, Margin = new Thickness(-9, 0, -4, -4), Visibility = Visibility.Collapsed };
+        var content = new Grid();
+        content.Children.Add(panel);
+        content.Children.Add(mark);
+
         var header = new Border
         {
-            Child = panel,
+            Child = content,
             Padding = new Thickness(9, 3, 4, 4),
             Margin = new Thickness(0, 0, 1, 0),
             BorderThickness = new Thickness(0, 2, 0, 0),
             AllowDrop = true,
         };
-        var entry = new TabEntry { Tab = tab, Header = header, Title = title, PinButton = pin, Group = _activeGroup };
+        var entry = new TabEntry { Tab = tab, Header = header, Title = title, PinButton = pin, GroupMark = mark, Group = _activeGroup };
 
         pin.Click += (_, _) => TogglePin(entry);
         close.Click += (_, _) => CloseTab(entry);
@@ -1199,6 +1218,9 @@ public partial class MainWindow : Window
         static bool FileDeleted(TabEntry t) => t.Tab.FilePath is { Length: > 0 } path && !File.Exists(path);
 
         AddMenu("Anclar o desanclar", () => TogglePin(entry));
+        var pinItem = (MenuItem)menu.Items[^1];
+        var sessionItem = new MenuItem { Header = "Grupo de sesión" };
+        menu.Items.Add(sessionItem);
         AddMenu("Cerrar", () => CloseTab(entry));
         ((MenuItem)menu.Items[^1]).InputGestureText = "Ctrl+W";
         AddMenu("Cerrar las demás (excepto ancladas)", () => CloseMany(t => t != entry));
@@ -1227,17 +1249,19 @@ public partial class MainWindow : Window
         ((MenuItem)menu.Items[^1]).ToolTip = "Abre el mismo script en otra pestaña debajo: lo que se escribe en una aparece en la otra";
         AddMenu("Duplicar vista en una ventana nueva", () => DuplicateViewToWindow(entry));
         ((MenuItem)menu.Items[^1]).ToolTip = "Abre el mismo script en otra ventana (para otro monitor): lo que se escribe en una aparece en la otra";
-        AddMenu("Mover al otro grupo", () => { Select(entry); MoveActiveToOtherGroup(); });
+        AddMenu("Mover al otro panel", () => { Select(entry); MoveActiveToOtherGroup(); });
         AddMenu("Quitar la división", () => { Select(entry); Unsplit(); });
         menu.Items.Add(new Separator());
         AddMenu("Mover a una ventana nueva", () => FloatTab(entry));
         AddMenu("Devolver a la ventana principal", () => DockToMain(entry));
         var dockItem = (MenuItem)menu.Items[^1];
         // "Devolver..." solo tiene sentido en una ventana flotante; las opciones de grupo, con la vista dividida.
-        var otherGroupItem = menu.Items.OfType<MenuItem>().First(i => (string)i.Header == "Mover al otro grupo");
-        var unsplitItem = menu.Items.OfType<MenuItem>().First(i => (string)i.Header == "Quitar la división");
+        var otherGroupItem = menu.Items.OfType<MenuItem>().First(i => i.Header as string == "Mover al otro panel");
+        var unsplitItem = menu.Items.OfType<MenuItem>().First(i => i.Header as string == "Quitar la división");
         menu.Opened += (_, _) =>
         {
+            pinItem.IsEnabled = entry.Tab.Group == null;
+            FillSessionMenu(sessionItem, entry);
             dockItem.Visibility = entry.Group.Area == _main ? Visibility.Collapsed : Visibility.Visible;
             bool split = entry.Group.Area.Groups.Count > 1;
             otherGroupItem.Visibility = unsplitItem.Visibility = split ? Visibility.Visible : Visibility.Collapsed;
@@ -1282,12 +1306,16 @@ public partial class MainWindow : Window
             group.PinnedStrip.Children.Clear();
             group.NormalStrip.Children.Clear();
         }
+        var labelled = new HashSet<(TabGroup, SessionGroup)>();
         foreach (var entry in _tabs)
         {
             entry.Header.RenderTransform = null;
             // Si venía de un grupo ya eliminado, sigue colgando de su franja antigua.
             (entry.Header.Parent as Panel)?.Children.Remove(entry.Header);
-            (entry.Pinned ? entry.Group.PinnedStrip : entry.Group.NormalStrip).Children.Add(entry.Header);
+            var strip = entry.Pinned ? entry.Group.PinnedStrip : entry.Group.NormalStrip;
+            if (entry.Tab.Group is { } shared && labelled.Add((entry.Group, shared)))
+                strip.Children.Add(CreateGroupLabel(shared, entry.Group));
+            strip.Children.Add(entry.Header);
         }
         foreach (var group in AllGroups)
             group.PinnedRow.Visibility = group.PinnedStrip.Children.Count > 0 ? Visibility.Visible : Visibility.Collapsed;
@@ -1313,6 +1341,7 @@ public partial class MainWindow : Window
 
     private void TogglePin(TabEntry entry)
     {
+        if (entry.Tab.Group != null) return;   // las pestañas agrupadas no se anclan
         entry.Pinned = !entry.Pinned;
         // Al cambiar de grupo pasa al final de su nueva franja.
         _tabs.Remove(entry);
@@ -1604,6 +1633,7 @@ public partial class MainWindow : Window
         _activeGroup = area.Groups.First(g => g != source.Group);
         var tab = AddTab(source.Tab.Profile, source.Tab.CurrentDatabase, source.Tab.Script);
         var copy = _tabs.First(t => t.Tab == tab);
+        if (source.Tab.Group is { } shared) tab.JoinGroup(shared);
         tab.ShowSamePlaceAs(source.Tab);
 
         LayoutGroups(area);
@@ -1622,6 +1652,7 @@ public partial class MainWindow : Window
         _activeGroup = source.Group;
         var tab = AddTab(source.Tab.Profile, source.Tab.CurrentDatabase, source.Tab.Script);
         var copy = _tabs.First(t => t.Tab == tab);
+        if (source.Tab.Group is { } shared) tab.JoinGroup(shared);
         tab.ShowSamePlaceAs(source.Tab);
         FloatTab(copy);
         // Al irse la copia, el grupo de origen vuelve a mostrar la pestaña original.
@@ -1800,6 +1831,7 @@ public partial class MainWindow : Window
         var area = ActiveEntry?.Group.Area ?? _main;
         bool split = area.Groups.Count > 1;
         MoveGroupMenuItem.IsEnabled = split && ActiveEntry != null;
+        PinMenuItem.IsEnabled = ActiveEntry is { Tab.Group: null };
         UnsplitMenuItem.IsEnabled = split;
         // La orientación que ya está puesta no se puede volver a elegir; la otra sirve para cambiarla.
         SplitSideMenuItem.IsEnabled = CanSplit(area, sideBySide: true);
@@ -1830,6 +1862,16 @@ public partial class MainWindow : Window
             entry.Header.BorderBrush = Brushes.Transparent;
         entry.Title.FontWeight = selected ? FontWeights.SemiBold : FontWeights.Normal;
         entry.PinButton.Opacity = entry.Pinned ? 1 : 0.35;
+        entry.PinButton.Visibility = entry.Tab.Group == null ? Visibility.Visible : Visibility.Collapsed;
+        if (entry.Tab.Group is { } shared)
+        {
+            entry.GroupMark.SetResourceReference(Border.BackgroundProperty, shared.ColorKey);
+            entry.GroupMark.Visibility = Visibility.Visible;
+        }
+        else
+        {
+            entry.GroupMark.Visibility = Visibility.Collapsed;
+        }
         entry.PinButton.ToolTip = entry.Pinned ? "Desanclar pestaña" : "Anclar pestaña";
     }
 
@@ -1929,8 +1971,8 @@ public partial class MainWindow : Window
     private void Tab_StateChanged(QueryTab tab)
     {
         TrackRun(tab);
-        var entry = _tabs.FirstOrDefault(t => t.Tab == tab);
-        if (entry != null)
+        // Las de su grupo de sesión comparten base de datos: sus títulos cambian a la vez.
+        foreach (var entry in _tabs.Where(t => t.Tab == tab || (tab.Group != null && t.Tab.Group == tab.Group)))
         {
             UpdateHeader(entry);
             StyleHeader(entry);   // la pestaña puede haber cambiado a (o desde) una conexión de producción
@@ -1972,7 +2014,8 @@ public partial class MainWindow : Window
         var tab = entry.Tab;
         entry.Title.Text = $"{tab.Title}{tab.ViewSuffix}{(tab.IsDirty ? "*" : "")} - {TargetLabel(tab)}"
             + (tab.IsRunning ? " (ejecutando...)" : "");
-        entry.Header.ToolTip = $"{tab.FilePath ?? tab.Title}\n{tab.Profile.Name}";
+        entry.Header.ToolTip = $"{tab.FilePath ?? tab.Title}\n{tab.Profile.Name}"
+            + (tab.Group is { } shared ? $"\nGrupo de sesión: {shared.Name}" : "");
     }
 
     /// <summary>Sincroniza barra de estado, título y combo de bases de datos con la pestaña actual.</summary>
@@ -1991,7 +2034,7 @@ public partial class MainWindow : Window
         }
         DatabaseCombo.SelectedItem = tab == null ? null
             : targets.FirstOrDefault(t => t.Profile == tab.Profile && t.Database == tab.CurrentDatabase);
-        DatabaseCombo.IsEnabled = tab is { IsRunning: false };
+        DatabaseCombo.IsEnabled = tab is { IsRunning: false, Session.Owner: null };
         _syncingCombo = false;
 
         // Mientras una consulta está en curso solo se puede cancelar; ejecutar y plan vuelven al terminar.

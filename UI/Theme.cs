@@ -39,6 +39,16 @@ public static class Theme
         ["Brush.OkText"] = ("#1E7B34", "#6CCB7A"),
         ["Brush.PanelBackground"] = ("#F3F5F9", "#252526"),
         ["Brush.PanelBorder"] = ("#D6DBE9", "#3F3F46"),
+        // Grupos de sesión: color de la etiqueta y de la línea de sus pestañas (ver SessionGroup.ColorNames)
+        ["Brush.Group0"] = ("#1A73E8", "#8AB4F8"),
+        ["Brush.Group1"] = ("#D93025", "#F28B82"),
+        ["Brush.Group2"] = ("#188038", "#81C995"),
+        ["Brush.Group3"] = ("#C75000", "#FCAD70"),
+        ["Brush.Group4"] = ("#D01884", "#FF8BCB"),
+        ["Brush.Group5"] = ("#8430CE", "#C58AF9"),
+        ["Brush.Group6"] = ("#007B83", "#78D9EC"),
+        ["Brush.Group7"] = ("#5F6368", "#BDC1C6"),
+        ["Brush.GroupText"] = ("#FFFFFF", "#1E1E1E"),
         // Plan de ejecución gráfico: color por tipo de paso
         ["Brush.PlanFullScan"] = ("#D83B01", "#F7894A"),
         ["Brush.PlanIndex"] = ("#2E9E4F", "#6CCB7A"),

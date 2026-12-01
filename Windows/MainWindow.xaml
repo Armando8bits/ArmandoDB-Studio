@@ -62,13 +62,13 @@
                 <MenuItem x:Name="ShowToolBarItem" Header="Barra de _herramientas" IsCheckable="True" Click="ShowBars_Click"
                           ToolTip="Incluye el selector de base de datos"/>
                 <Separator/>
-                <MenuItem Header="_Anclar o desanclar pestaña" Click="TogglePin_Click"/>
+                <MenuItem x:Name="PinMenuItem" Header="_Anclar o desanclar pestaña" Click="TogglePin_Click"/>
                 <MenuItem Header="Pestaña _siguiente" InputGestureText="Ctrl+Tab" Click="NextTab_Click"/>
                 <MenuItem Header="Pestaña a_nterior" InputGestureText="Ctrl+Mayús+Tab" Click="PreviousTab_Click"/>
                 <Separator/>
                 <MenuItem x:Name="SplitSideMenuItem" Header="Dividir: _izquierda / derecha" InputGestureText="Alt+← / Alt+→" Click="SplitSideBySide_Click"/>
                 <MenuItem x:Name="SplitStackMenuItem" Header="Dividir: a_rriba / abajo" InputGestureText="Alt+↑ / Alt+↓" Click="SplitStacked_Click"/>
-                <MenuItem x:Name="MoveGroupMenuItem" Header="_Mover pestaña al otro grupo" Click="MoveToOtherGroup_Click"/>
+                <MenuItem x:Name="MoveGroupMenuItem" Header="_Mover pestaña al otro panel" Click="MoveToOtherGroup_Click"/>
                 <MenuItem x:Name="UnsplitMenuItem" Header="_Quitar la división" InputGestureText="Alt+Intro" Click="Unsplit_Click"/>
                 <Separator/>
                 <MenuItem x:Name="FloatMenuItem" Header="Mover la pestaña a una _ventana nueva" Click="Float_Click"/>

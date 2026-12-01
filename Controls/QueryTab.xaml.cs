@@ -76,6 +76,8 @@ public partial class QueryTab : UserControl
     /// <summary>La sesión en la que ejecuta: suya, o compartida con las demás pestañas de su grupo.</summary>
     public QuerySession Session { get; private set; }
     private DbConnection? Conn => Session.Connection;
+    /// <summary>Grupo de sesión al que pertenece; null si tiene su propia sesión.</summary>
+    public SessionGroup? Group { get; private set; }
 
     public ConnectionProfile Profile => Session.Profile;
     public string? CurrentDatabase { get => Session.Database; private set => Session.Database = value; }
@@ -611,6 +613,42 @@ public partial class QueryTab : UserControl
     }
 
     /// <summary>
+    /// Entra en el grupo y pasa a trabajar en su sesión; la que tuviera se cierra si nadie más la usa. Si es la
+    /// pestaña que da origen al grupo, la sesión ya es la suya y no cambia nada.
+    /// </summary>
+    public void JoinGroup(SessionGroup group)
+    {
+        var previous = Session;
+        if (previous != group.Session)
+        {
+            if (IsRunning) return;
+            Session = group.Session;
+            _ = previous.DetachAsync(this);
+        }
+        Group = group;
+        Session.Attach(this);
+        StateChanged?.Invoke(this);
+    }
+
+    /// <summary>
+    /// Sale del grupo. Si quedan otras pestañas en él, la sesión es de ellas y esta empieza una nueva en la misma
+    /// base; si era la única, se la queda.
+    /// </summary>
+    public void LeaveGroup()
+    {
+        if (Group == null || IsRunning) return;
+        Group = null;
+        if (Session.Members.Count > 1)
+        {
+            var previous = Session;
+            Session = new QuerySession(previous.Profile, previous.Database);
+            Session.Attach(this);
+            _ = previous.DetachAsync(this);
+        }
+        StateChanged?.Invoke(this);
+    }
+
+    /// <summary>
     /// Pasa la pestaña a otra conexión (y base): el texto se conserva y la próxima ejecución va contra ella.
     /// Sirve para cuando se abrió la consulta en la conexión equivocada.
     /// </summary>
@@ -618,6 +656,7 @@ public partial class QueryTab : UserControl
     {
         if (IsRunning) return;
         var previous = Session;
+        Group = null;   // un grupo es de una sola conexión
         Session = new QuerySession(profile, database);
         Session.Attach(this);
         await previous.DetachAsync(this);
@@ -644,7 +683,7 @@ public partial class QueryTab : UserControl
     {
         if (IsRunning || database == CurrentDatabase || Profile.Kind == DbKind.Sqlite) return;
         var session = Session;
-        if (!session.TryAcquire(this)) return;
+        if (!session.TryAcquire(this)) { ReportSessionBusy("cambiar de base de datos"); return; }
         try
         {
             if (session.Connection is { State: System.Data.ConnectionState.Open } conn)
@@ -660,6 +699,19 @@ public partial class QueryTab : UserControl
         {
             session.Release(this);
         }
+        StateChanged?.Invoke(this);
+    }
+
+    /// <summary>Deja constancia de que no se hizo lo pedido porque otra pestaña del grupo está usando la sesión.</summary>
+    private void ReportSessionBusy(string action)
+    {
+        string session = Group != null ? $"La sesión del grupo \"{Group.Name}\"" : "La sesión";
+        string owner = Session.Owner is { } other && other != this ? $" por \"{other.Title}{other.ViewSuffix}\"" : "";
+        Messages.Text = $"Error: no se pudo {action}. {session} está ocupada{owner}.\n"
+            + "Una conexión atiende una sola consulta a la vez: espera a que termine o cancélala allí.";
+        ResultTabs.SelectedIndex = MessagesTab;
+        RevealResults();
+        StatusText = "Sesión ocupada.";
         StateChanged?.Invoke(this);
     }
 
@@ -882,6 +934,7 @@ public partial class QueryTab : UserControl
     {
         if (IsRunning) return;
         if (IsOffline) { ReportNotConnected("ejecutar la consulta"); return; }
+        if (Session.Owner != null) { ReportSessionBusy("ejecutar la consulta"); return; }
         if (ScriptToRun(Messages, MessagesTab, range) is not { } script) return;
         var (statements, lineOffset) = script;
 
@@ -899,7 +952,8 @@ public partial class QueryTab : UserControl
         }
 
         var session = Session;
-        if (!session.TryAcquire(this)) return;
+        // Mientras se preguntaba por las sentencias peligrosas pudo empezar otra pestaña del grupo.
+        if (!session.TryAcquire(this)) { ReportSessionBusy("ejecutar la consulta"); return; }
         _cts = new CancellationTokenSource();
         var token = _cts.Token;
         IsRunning = true;
@@ -1034,6 +1088,7 @@ public partial class QueryTab : UserControl
     {
         if (IsRunning) return;
         if (IsOffline) { ReportNotConnected("obtener el plan de ejecución"); return; }
+        if (Session.Owner != null) { ReportSessionBusy("obtener el plan de ejecución"); return; }
         // La pestaña del plan solo existe a la vista desde que se pide el primero.
         PlanTabItem.Visibility = Visibility.Visible;
         if (ScriptToRun(PlanView, PlanTab) is not { } script) return;
