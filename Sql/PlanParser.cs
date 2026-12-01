@@ -18,7 +18,7 @@ public sealed class PlanNode
     public List<PlanNode> Children { get; } = new();
 }
 
-/// <summary>Convierte la salida de EXPLAIN (árbol de MySQL, tabla clásica o SQLite) en un árbol de pasos.</summary>
+/// <summary>Convierte el plan que da cada motor (EXPLAIN de MySQL y SQLite, SHOWPLAN de SQL Server y Sybase) en un árbol de pasos.</summary>
 public static class PlanParser
 {
     private static readonly Regex Metrics = new(@"\s*\((?:cost=[^)]*|actual time=[^)]*|never executed)\)");
@@ -178,6 +178,114 @@ public static class PlanParser
         if (Has("Nested Loops") || Has("Merge Join") || (Has("Hash Match") && logical.Contains("Join", StringComparison.OrdinalIgnoreCase))) return PlanNodeKind.Join;
         if (Has("Sort") || Has("Spool") || Has("Aggregate") || Has("Hash Match") || Has("Top")) return PlanNodeKind.SortOrTemp;
         return PlanNodeKind.Other;
+    }
+
+    // ---------- Sybase ASE: SET SHOWPLAN ----------
+
+    private static readonly Regex SybaseStatement = new(@"^\s*QUERY PLAN FOR STATEMENT (\d+) \(at line (\d+)\)");
+    private static readonly Regex SybaseType = new(@"^\s*The type of query is (.+?)\.?\s*$");
+    // Cada nivel del árbol es una barra: "|   |SCAN Operator (VA = 0)", y debajo "|   |  FROM TABLE".
+    private static readonly Regex SybaseTreeLine = new(@"^[ \t]*(?<bars>(?:\|[ \t]*)+)(?<text>.*)$");
+    private static readonly Regex SybaseOperator = new(@"^(?<name>[A-Z][A-Z0-9_:\-/ ]*?) Operator\b(?<rest>.*)$");
+    private static readonly Regex SybaseJoinType = new(@"Join Type: ([^)]+)\)");
+    private static readonly Regex SybaseTotalRows = new(@"^\(Total Rows: (\d+)\)");
+    // Cómo lee las páginas: útil en el texto, pero ruido dentro de una caja del diagrama.
+    private static readonly Regex SybaseNoise = new(@"^(Using I/O Size|With [LM]RU|Forward Scan|Backward Scan|Positioning at)");
+
+    private sealed class SybaseStep
+    {
+        public required int Depth { get; init; }
+        public required string Name { get; init; }
+        public string Rest { get; init; } = "";
+        public List<string> Lines { get; } = new();
+        public List<SybaseStep> Children { get; } = new();
+    }
+
+    /// <summary>
+    /// Mensajes de SET SHOWPLAN ON de Sybase ASE: por cada sentencia, un árbol de operadores dibujado con barras,
+    /// con las explicaciones de cada uno debajo. Los planes de las subconsultas cuelgan de su operador, porque
+    /// llevan más barras. Devuelve null si no hay ningún operador (o el servidor usa otro formato).
+    /// </summary>
+    public static PlanNode? FromSybase(string text)
+    {
+        var roots = new List<(SybaseStep Step, string Statement, string Type)>();
+        var open = new Stack<SybaseStep>();
+        string statement = "", type = "";
+        foreach (string raw in text.Split('\n'))
+        {
+            string line = raw.TrimEnd('\r', ' ', '\t');
+            if (SybaseStatement.Match(line) is { Success: true } start)
+            {
+                statement = $"sentencia {start.Groups[1].Value} (línea {start.Groups[2].Value} del lote)";
+                type = "";
+                open.Clear();
+                continue;
+            }
+            if (SybaseType.Match(line) is { Success: true } query)
+            {
+                type = query.Groups[1].Value;
+                continue;
+            }
+            if (SybaseTreeLine.Match(line) is not { Success: true } tree) continue;
+
+            int depth = tree.Groups["bars"].Value.Count(c => c == '|');
+            string body = tree.Groups["text"].Value.Trim();
+            if (body.Length == 0) continue;
+
+            if (SybaseOperator.Match(body) is { Success: true } found)
+            {
+                var step = new SybaseStep { Depth = depth, Name = found.Groups["name"].Value, Rest = found.Groups["rest"].Value };
+                while (open.Count > 0 && open.Peek().Depth >= depth) open.Pop();
+                if (open.Count > 0) open.Peek().Children.Add(step);
+                else roots.Add((step, statement, type));
+                open.Push(step);
+            }
+            else
+            {
+                // Explicación del operador más cercano que no esté por debajo de su nivel.
+                open.FirstOrDefault(step => step.Depth <= depth)?.Lines.Add(body);
+            }
+        }
+
+        bool several = roots.Count > 1;
+        return SingleRoot(roots.Select(r => SybaseNode(r.Step,
+            string.Join(" · ", new[] { r.Type, several ? r.Statement : "" }.Where(s => s.Length > 0)))).ToList());
+    }
+
+    /// <param name="heading">En la raíz de cada sentencia, qué sentencia es.</param>
+    private static PlanNode SybaseNode(SybaseStep step, string heading = "")
+    {
+        // La tabla va tras "FROM TABLE" o "TO TABLE": su nombre y, si lo tiene, su alias (palabras sueltas).
+        int at = step.Lines.FindIndex(l => l is "FROM TABLE" or "TO TABLE");
+        var table = at < 0 ? new List<string>()
+            : step.Lines.Skip(at + 1).TakeWhile(l => !l.Contains(' ')).Take(2).Select(l => l.TrimEnd('.')).ToList();
+        bool worktable = table.Count > 0 && table[0].StartsWith("Worktable", StringComparison.OrdinalIgnoreCase);
+        bool fullScan = step.Lines.Contains("Table Scan.");
+        bool index = step.Lines.Any(l => l.StartsWith("Index :", StringComparison.Ordinal) || l.Contains("Clustered Index") || l.Contains("Covering Index"));
+        double? total = step.Lines.Select(l => SybaseTotalRows.Match(l)).Where(m => m.Success).Select(m => Number(m)).FirstOrDefault();
+
+        var detail = new List<string> { heading, SybaseJoinType.Match(step.Rest) is { Success: true } join ? join.Groups[1].Value : "" };
+        detail.Add(string.Join(" ", table));
+        detail.AddRange(step.Lines
+            .Where((l, i) => (at < 0 || i < at || i > at + table.Count) && !SybaseNoise.IsMatch(l) && !SybaseTotalRows.IsMatch(l))
+            .Select(l => l.TrimEnd('.')));
+        // Con un índice no se leen todas las filas: el tamaño de la tabla es solo un dato más.
+        if (total is { } size && !fullScan) detail.Add($"tabla de {size.ToString("#,##0", CultureInfo.CurrentCulture)} filas");
+        string joined = string.Join(" · ", detail.Where(s => s.Length > 0));
+
+        bool Has(string word) => step.Name.Contains(word, StringComparison.Ordinal);
+        var node = new PlanNode
+        {
+            Operation = step.Name,
+            Detail = joined.Length > 200 ? joined[..199] + "…" : joined,
+            Rows = fullScan && !worktable ? total : null,
+            Kind = Has("SCAN") ? worktable ? PlanNodeKind.SortOrTemp : fullScan ? PlanNodeKind.FullScan : index ? PlanNodeKind.Index : PlanNodeKind.Other
+                : Has("JOIN") ? PlanNodeKind.Join
+                : Has("SORT") || Has("AGGREGATE") || Has("STORE") || Has("REFORMAT") || Has("DISTINCT") || Has("GROUP") || Has("HASH") || step.Name == "TOP" ? PlanNodeKind.SortOrTemp
+                : PlanNodeKind.Other,
+        };
+        node.Children.AddRange(step.Children.Select(child => SybaseNode(child)));
+        return node;
     }
 
     private static PlanNode? SingleRoot(List<PlanNode> roots)

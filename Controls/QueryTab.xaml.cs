@@ -1287,7 +1287,7 @@ public partial class QueryTab : UserControl
 
     /// <summary>
     /// Sybase ASE: con SET SHOWPLAN ON el servidor describe el plan en mensajes de texto, y con SET NOEXEC ON
-    /// compila el lote sin ejecutarlo. No hay una forma tabular, así que solo se muestra como texto.
+    /// compila el lote sin ejecutarlo. No hay una forma tabular: el diagrama se saca de ese texto.
     /// </summary>
     private async Task<(string Text, PlanNode? Root)> PlanSybaseAsync(string batch, CancellationToken token)
     {
@@ -1324,7 +1324,7 @@ public partial class QueryTab : UserControl
         }
 
         string text = plan.ToString().TrimEnd();
-        return (text.Length > 0 ? text : "(el servidor no devolvió ningún plan)", null);
+        return text.Length > 0 ? (text, PlanParser.FromSybase(text)) : ("(el servidor no devolvió ningún plan)", null);
     }
 
     /// <summary>Texto y árbol de un resultado de EXPLAIN, sea cual sea su forma.</summary>
