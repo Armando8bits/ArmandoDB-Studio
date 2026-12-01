@@ -214,31 +214,66 @@ public static class ProfileStore
 {
     private static readonly string FilePath = Path.Combine(App.DataFolder, "connections.json");
 
-    public static List<ConnectionProfile> Load()
+    /// <summary>Las conexiones guardadas. Una que no se entienda se deja fuera (y el archivo se copia aparte); las demás se leen.</summary>
+    private static (List<ConnectionProfile> Profiles, ReadResult State) Read(int attempts = 1)
     {
+        var profiles = new List<ConnectionProfile>();
+        var state = DataFiles.Read(FilePath, out string json, attempts);
+        if (state != ReadResult.Ok) return (profiles, state);
+
+        bool damaged = false;
         try
         {
-            if (!File.Exists(FilePath)) return new();
-            var list = JsonSerializer.Deserialize<List<ConnectionProfile>>(File.ReadAllText(FilePath)) ?? new List<ConnectionProfile>();
-            foreach (var p in list)
+            using var doc = JsonDocument.Parse(json);
+            if (doc.RootElement.ValueKind == JsonValueKind.Array)
             {
-                p.Password = Unprotect(p.ProtectedPassword);
-                p.SshPassword = Unprotect(p.ProtectedSshPassword);
-                p.SshPassphrase = Unprotect(p.ProtectedSshPassphrase);
+                foreach (var item in doc.RootElement.EnumerateArray())
+                {
+                    try
+                    {
+                        var profile = item.Deserialize<ConnectionProfile>();
+                        if (profile == null) { damaged = true; continue; }
+                        profile.Password = Unprotect(profile.ProtectedPassword);
+                        profile.SshPassword = Unprotect(profile.ProtectedSshPassword);
+                        profile.SshPassphrase = Unprotect(profile.ProtectedSshPassphrase);
+                        profiles.Add(profile);
+                    }
+                    catch (JsonException)
+                    {
+                        damaged = true;
+                    }
+                }
             }
-            return list;
+            else
+            {
+                damaged = doc.RootElement.ValueKind != JsonValueKind.Null;
+            }
         }
-        catch
+        catch (JsonException)
         {
-            return new();
+            damaged = true;
         }
+        // Antes de que algo se escriba encima, queda aparte lo que había.
+        if (damaged) DataFiles.KeepCopy(FilePath, json);
+        return (profiles, ReadResult.Ok);
+    }
+
+    public static List<ConnectionProfile> Load() => Read().Profiles;
+
+    /// <summary>La lista para modificarla y volver a escribirla. Si el archivo está en uso, no se escribe encima.</summary>
+    private static List<ConnectionProfile> LoadForUpdate()
+    {
+        var (profiles, state) = Read(attempts: 3);
+        if (state == ReadResult.Locked)
+            throw new IOException($"No se pudo leer \"{FilePath}\": lo está usando otro programa. No se guardó nada, para no perder las conexiones que ya tiene.");
+        return profiles;
     }
 
     /// <summary>Guarda el perfil al principio de la lista (el más reciente primero).</summary>
     /// <param name="replaces">Nombre de la conexión que se estaba editando; se sustituye aunque cambie de nombre.</param>
     public static void Save(ConnectionProfile profile, bool rememberPassword, string? replaces = null)
     {
-        var list = Load();
+        var list = LoadForUpdate();
         // Reemplaza la del mismo nombre y también la entrada sin nombre del mismo servidor/usuario.
         list.RemoveAll(p => p.Name.Equals(profile.Name, StringComparison.OrdinalIgnoreCase)
             || (replaces != null && p.Name.Equals(replaces, StringComparison.OrdinalIgnoreCase))
@@ -252,17 +287,14 @@ public static class ProfileStore
 
     public static void Delete(string name)
     {
-        var list = Load();
+        var list = LoadForUpdate();
         list.RemoveAll(p => p.Name.Equals(name, StringComparison.OrdinalIgnoreCase));
         Write(list);
     }
 
-    private static void Write(List<ConnectionProfile> list)
-    {
+    private static void Write(List<ConnectionProfile> list) =>
         // Load() ya descifró las contraseñas; al reescribir se conserva el texto cifrado original.
-        Directory.CreateDirectory(Path.GetDirectoryName(FilePath)!);
-        File.WriteAllText(FilePath, JsonSerializer.Serialize(list, new JsonSerializerOptions { WriteIndented = true }));
-    }
+        DataFiles.WriteAtomic(FilePath, JsonSerializer.Serialize(list, new JsonSerializerOptions { WriteIndented = true }));
 
     private static string Protect(string password) =>
         Convert.ToBase64String(ProtectedData.Protect(Encoding.UTF8.GetBytes(password), null, DataProtectionScope.CurrentUser));

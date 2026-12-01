@@ -85,8 +85,18 @@ public class AppSettings
     {
         try
         {
-            if (File.Exists(FilePath))
-                return JsonSerializer.Deserialize<AppSettings>(File.ReadAllText(FilePath)) ?? new AppSettings();
+            if (DataFiles.Read(FilePath, out string json) == ReadResult.Ok)
+            {
+                try
+                {
+                    return JsonSerializer.Deserialize<AppSettings>(json) ?? new AppSettings();
+                }
+                catch (JsonException)
+                {
+                    // Se empieza con las de fábrica, pero lo que había queda aparte antes de que se escriba encima.
+                    DataFiles.KeepCopy(FilePath, json);
+                }
+            }
         }
         catch
         {
@@ -96,7 +106,6 @@ public class AppSettings
 
     public void Save()
     {
-        Directory.CreateDirectory(Path.GetDirectoryName(FilePath)!);
-        File.WriteAllText(FilePath, JsonSerializer.Serialize(this, new JsonSerializerOptions { WriteIndented = true }));
+        DataFiles.WriteAtomic(FilePath, JsonSerializer.Serialize(this, new JsonSerializerOptions { WriteIndented = true }));
     }
 }

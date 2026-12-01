@@ -53,6 +53,22 @@ public class SessionGroupRestoreTests
     });
 
     [Fact]
+    public void Una_sesion_con_rutas_nulas_o_pestanas_nulas_no_impide_abrir_las_demas() => Ui.Run(() =>
+    {
+        using var db = new SqliteDb();
+        var profile = Unique(db);
+        File.WriteAllText(Path.Combine(App.DataFolder, "sessions.json"), $$"""
+            { "{{profile.Name}}": [ null, { "Path": null, "Text": "SELECT 1;", "Database": "main" }, { "Text": "SELECT 2;" }, { "Path": "", "Text": "SELECT 3;" } ] }
+            """);
+        var groups = new Groups(profile);
+
+        groups.Main.Call("RestoreSession", profile, "main", null);
+
+        Assert.Equal(new[] { "SELECT 1;", "SELECT 2;", "SELECT 3;" }, groups.Main.Tabs.Select(t => t.SqlEditor.Text).ToArray());
+        groups.CloseAll();
+    });
+
+    [Fact]
     public void Lo_guardado_por_una_version_sin_grupos_se_abre_suelto() => Ui.Run(() =>
     {
         var old = JsonSerializer.Deserialize<SessionTab>("""{ "Path": "", "Text": "SELECT 1;", "Pinned": true, "Group": 0 }""")!;
