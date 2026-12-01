@@ -117,8 +117,8 @@ public class QueryExecutionTests
     [LocalDbFact]
     public void Si_la_conexion_se_cayo_mientras_no_se_usaba_se_reabre_sola_al_ejecutar() => Ui.Run(async () =>
     {
-        int previous = QueryTab.IdleCheckSeconds;
-        QueryTab.IdleCheckSeconds = 0;   // comprobar siempre, sin esperar al tiempo de inactividad
+        int previous = QuerySession.IdleCheckSeconds;
+        QuerySession.IdleCheckSeconds = 0;   // comprobar siempre, sin esperar al tiempo de inactividad
         try
         {
             var tab = new QueryTab(LocalDb.Profile, "master", "Consulta1.sql");
@@ -148,7 +148,7 @@ public class QueryExecutionTests
         }
         finally
         {
-            QueryTab.IdleCheckSeconds = previous;
+            QuerySession.IdleCheckSeconds = previous;
         }
     });
 

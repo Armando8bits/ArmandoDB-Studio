@@ -71,11 +71,14 @@ public partial class QueryTab : UserControl
 
     private readonly int _viewNumber;
     private readonly List<DataGrid> _grids = new();
-    private DbConnection? _conn;
     private CancellationTokenSource? _cts;
 
-    public ConnectionProfile Profile { get; private set; }
-    public string? CurrentDatabase { get; private set; }
+    /// <summary>La sesión en la que ejecuta: suya, o compartida con las demás pestañas de su grupo.</summary>
+    public QuerySession Session { get; private set; }
+    private DbConnection? Conn => Session.Connection;
+
+    public ConnectionProfile Profile => Session.Profile;
+    public string? CurrentDatabase { get => Session.Database; private set => Session.Database = value; }
     /// <summary>El script que muestra; compartido con las demás vistas del mismo script.</summary>
     public ScriptFile Script { get; }
     public string? FilePath => Script.FilePath;
@@ -137,8 +140,8 @@ public partial class QueryTab : UserControl
     public QueryTab(ConnectionProfile profile, string? database, ScriptFile script)
     {
         InitializeComponent();
-        Profile = profile;
-        CurrentDatabase = database;
+        Session = new QuerySession(profile, database);
+        Session.Attach(this);
         Script = script;
         Editor.Document = script.Document;
         _viewNumber = script.Views.Count == 0 ? 1 : script.Views.Max(v => v._viewNumber) + 1;
@@ -573,7 +576,7 @@ public partial class QueryTab : UserControl
         // interrumpir la sentencia en curso directamente en el motor.
         try
         {
-            if (IsRunning && _conn is Microsoft.Data.Sqlite.SqliteConnection { State: System.Data.ConnectionState.Open, Handle: { } handle })
+            if (IsRunning && Conn is Microsoft.Data.Sqlite.SqliteConnection { State: System.Data.ConnectionState.Open, Handle: { } handle })
                 SQLitePCL.raw.sqlite3_interrupt(handle);
         }
         catch
@@ -592,10 +595,7 @@ public partial class QueryTab : UserControl
             Script.NotifyChanged();
         }
         Cancel();
-        var conn = _conn;
-        _conn = null;
-        if (conn != null)
-            _ = Task.Run(async () => { try { await conn.DisposeAsync(); } catch { } });
+        _ = Session.DetachAsync(this);
     }
 
     /// <summary>
@@ -604,11 +604,8 @@ public partial class QueryTab : UserControl
     /// </summary>
     public void ResetConnection()
     {
-        if (IsRunning) return;
-        var conn = _conn;
-        _conn = null;
-        if (conn != null)
-            _ = Task.Run(async () => { try { await conn.DisposeAsync(); } catch { } });
+        if (IsRunning || Session.Owner != null) return;
+        Session.Drop();
         ApplyDialect();   // el perfil puede haber cambiado de motor
         StateChanged?.Invoke(this);
     }
@@ -620,14 +617,10 @@ public partial class QueryTab : UserControl
     public async Task ChangeConnectionAsync(ConnectionProfile profile, string? database)
     {
         if (IsRunning) return;
-        var previous = _conn;
-        _conn = null;
-        if (previous != null)
-        {
-            try { await previous.DisposeAsync(); } catch { }
-        }
-        Profile = profile;
-        CurrentDatabase = database;
+        var previous = Session;
+        Session = new QuerySession(profile, database);
+        Session.Attach(this);
+        await previous.DetachAsync(this);
         ApplyDialect();   // la otra conexión puede ser de otro motor
         StatusText = profile.IsOffline ? "Conexión cerrada. El script sigue abierto; al ejecutar se pedirá la conexión." : $"Pestaña cambiada a {profile.Name}.";
         StateChanged?.Invoke(this);
@@ -650,16 +643,22 @@ public partial class QueryTab : UserControl
     public async Task ChangeDatabaseAsync(string database)
     {
         if (IsRunning || database == CurrentDatabase || Profile.Kind == DbKind.Sqlite) return;
+        var session = Session;
+        if (!session.TryAcquire(this)) return;
         try
         {
-            if (_conn?.State == System.Data.ConnectionState.Open)
-                await _conn.ChangeDatabaseAsync(database);
-            CurrentDatabase = database;
+            if (session.Connection is { State: System.Data.ConnectionState.Open } conn)
+                await conn.ChangeDatabaseAsync(database);
+            session.Database = database;
         }
         catch (Exception ex)
         {
             Messages.Text = "Error al cambiar de base de datos: " + ex.Message.ReplaceLineEndings(" ");
             ResultTabs.SelectedIndex = MessagesTab;
+        }
+        finally
+        {
+            session.Release(this);
         }
         StateChanged?.Invoke(this);
     }
@@ -899,6 +898,8 @@ public partial class QueryTab : UserControl
             return;
         }
 
+        var session = Session;
+        if (!session.TryAcquire(this)) return;
         _cts = new CancellationTokenSource();
         var token = _cts.Token;
         IsRunning = true;
@@ -922,9 +923,9 @@ public partial class QueryTab : UserControl
         {
             await Task.Run(async () =>
             {
-                if (await EnsureOpenAsync(token)) log.AppendLine(ReconnectedNotice).AppendLine();
+                if (await session.EnsureOpenAsync(token)) log.AppendLine(ReconnectedNotice).AppendLine();
                 opened = true;
-                _serverMessages = log;   // PRINT y avisos de SQL Server van al registro, en su orden
+                session.ServerMessages = log;   // PRINT y avisos de SQL Server van al registro, en su orden
                 try
                 {
                     foreach (var statement in statements)
@@ -946,9 +947,9 @@ public partial class QueryTab : UserControl
                 }
                 finally
                 {
-                    _serverMessages = null;
+                    session.ServerMessages = null;
                     // Un USE dentro del script cambia la base de datos de la sesión.
-                    database = await ReadCurrentDatabaseAsync() ?? database;
+                    database = await session.ReadCurrentDatabaseAsync() ?? database;
                 }
             });
         }
@@ -971,12 +972,11 @@ public partial class QueryTab : UserControl
         watch.Stop();
         _cts.Dispose();
         _cts = null;
-        _lastUsed = Environment.TickCount64;
         // Si el fallo dejó la conexión inservible (se cortó a mitad), se suelta: la próxima ejecución abre otra,
         // sin tener que desconectar y volver a conectar a mano.
-        if (failed && !cancelled && (transportFailed || _conn?.State != System.Data.ConnectionState.Open))
+        if (failed && !cancelled && (transportFailed || !session.IsOpen))
         {
-            DropConnection();
+            session.Drop();
             if (opened) log.AppendLine("La conexión se perdió. Vuelve a ejecutar: se abrirá de nuevo automáticamente.");
         }
 
@@ -1003,7 +1003,8 @@ public partial class QueryTab : UserControl
             Errors.Show(Window.GetWindow(this), "No se pudo mostrar el resultado de la consulta", ex);
         }
 
-        CurrentDatabase = database;
+        session.Database = database;
+        session.Release(this);
         // Si cambió la estructura, el autocompletado vuelve a leer tablas y columnas.
         if (statements.Any(s => StructureChange.IsMatch(s.Text))) SchemaCache.Invalidate(Profile);
         StopClock(watch.Elapsed, failed && !cancelled);
@@ -1038,6 +1039,8 @@ public partial class QueryTab : UserControl
         if (ScriptToRun(PlanView, PlanTab) is not { } script) return;
         var (statements, lineOffset) = script;
 
+        var session = Session;
+        if (!session.TryAcquire(this)) return;
         _cts = new CancellationTokenSource();
         var token = _cts.Token;
         IsRunning = true;
@@ -1062,7 +1065,7 @@ public partial class QueryTab : UserControl
         {
             await Task.Run(async () =>
             {
-                if (await EnsureOpenAsync(token)) output.AppendLine("-- " + ReconnectedNotice).AppendLine();
+                if (await session.EnsureOpenAsync(token)) output.AppendLine("-- " + ReconnectedNotice).AppendLine();
                 foreach (var statement in statements)
                 {
                     token.ThrowIfCancellationRequested();
@@ -1084,7 +1087,7 @@ public partial class QueryTab : UserControl
                     }
                     output.AppendLine();
                 }
-                database = await ReadCurrentDatabaseAsync() ?? database;
+                database = await session.ReadCurrentDatabaseAsync() ?? database;
             });
         }
         catch (OperationCanceledException)
@@ -1099,14 +1102,13 @@ public partial class QueryTab : UserControl
         {
             output.AppendLine("Error: " + ex.Message.ReplaceLineEndings(" "));
             failed = true;
-            DropConnection();   // falló abrirla o se cortó: la próxima vez se abre otra
+            session.Drop();   // falló abrirla o se cortó: la próxima vez se abre otra
         }
 
         watch.Stop();
         _cts.Dispose();
         _cts = null;
-        _lastUsed = Environment.TickCount64;
-        if (_conn != null && _conn.State != System.Data.ConnectionState.Open) DropConnection();
+        if (session.Connection != null && !session.IsOpen) session.Drop();
         if (cancelled) output.AppendLine("Cancelado por el usuario.");
 
         PlanLoading.Visibility = Visibility.Collapsed;
@@ -1124,7 +1126,8 @@ public partial class QueryTab : UserControl
             Errors.Show(Window.GetWindow(this), "No se pudo dibujar el plan de ejecución", ex);
         }
 
-        CurrentDatabase = database;
+        session.Database = database;
+        session.Release(this);
         StopClock(watch.Elapsed, failed && !cancelled);
         IsRunning = false;
         StatusText = cancelled ? "Plan de ejecución cancelado."
@@ -1188,7 +1191,7 @@ public partial class QueryTab : UserControl
     {
         async Task SetAsync(string value, CancellationToken cancel)
         {
-            await using var set = _conn!.CreateCommand();
+            await using var set = Conn!.CreateCommand();
             set.CommandText = "SET SHOWPLAN_ALL " + value;   // tiene que ir solo en su lote
             await set.ExecuteNonQueryAsync(cancel);
         }
@@ -1197,7 +1200,7 @@ public partial class QueryTab : UserControl
         await SetAsync("ON", token);
         try
         {
-            await using var cmd = _conn!.CreateCommand();
+            await using var cmd = Conn!.CreateCommand();
             cmd.CommandText = batch;
             cmd.CommandTimeout = 0;
             await using var reader = await cmd.ExecuteReaderAsync(token);
@@ -1234,7 +1237,7 @@ public partial class QueryTab : UserControl
     {
         async Task RunAsync(string sql, CancellationToken cancel)
         {
-            await using var cmd = _conn!.CreateCommand();
+            await using var cmd = Conn!.CreateCommand();
             cmd.CommandText = sql;
             cmd.CommandTimeout = 0;
             await using var reader = await cmd.ExecuteReaderAsync(cancel);
@@ -1247,18 +1250,18 @@ public partial class QueryTab : UserControl
             return ("(sin plan: el lote ejecuta procedimientos almacenados; su plan no se puede obtener sin ejecutarlos)", null);
 
         var plan = new StringBuilder();
-        var previous = _serverMessages;
+        var previous = Session.ServerMessages;
         // Cada opción va sola en su lote; NOEXEC al final, porque a partir de ahí ya no se ejecuta nada más que SET.
         await RunAsync("set showplan on", token);
         try
         {
             await RunAsync("set noexec on", token);
-            _serverMessages = plan;   // el plan llega como mensajes del servidor
+            Session.ServerMessages = plan;   // el plan llega como mensajes del servidor
             await RunAsync(batch, token);
         }
         finally
         {
-            _serverMessages = previous;
+            Session.ServerMessages = previous;
             // Sin esto la sesión de la pestaña seguiría sin ejecutar nada.
             try { await RunAsync("set noexec off", CancellationToken.None); } catch { }
             try { await RunAsync("set showplan off", CancellationToken.None); } catch { }
@@ -1347,7 +1350,7 @@ public partial class QueryTab : UserControl
 
     private async Task<ResultSet> QueryAsync(string sql, CancellationToken token)
     {
-        await using var cmd = _conn!.CreateCommand();
+        await using var cmd = Conn!.CreateCommand();
         cmd.CommandText = sql;
         cmd.CommandTimeout = 0;
         await using var reader = await cmd.ExecuteReaderAsync(token);
@@ -1410,103 +1413,10 @@ public partial class QueryTab : UserControl
         return first.Length < sql.Length ? first + " ..." : first;
     }
 
-    /// <summary>Tras este tiempo sin usarse, antes de ejecutar se comprueba que la conexión sigue viva. (Las pruebas lo bajan.)</summary>
-    public static int IdleCheckSeconds { get; set; } = 30;
-    /// <summary>Lo que se espera la respuesta a esa comprobación; pasado este tiempo, la conexión se da por caída.</summary>
-    private const int PingTimeoutSeconds = 5;
     /// <summary>Texto que queda en Mensajes cuando hubo que reabrir la conexión.</summary>
     private const string ReconnectedNotice =
         "Aviso: la conexión se había cerrado (por inactividad o por un corte de red) y se volvió a abrir sola. " +
         "Se perdió lo propio de la sesión anterior: variables, tablas temporales y transacciones sin confirmar.";
-
-    /// <summary>Momento del último uso de la conexión (Environment.TickCount64).</summary>
-    private long _lastUsed;
-
-    /// <summary>
-    /// Deja la conexión abierta y utilizable. Una conexión que lleva un rato sin usarse puede haber muerto sin que
-    /// el controlador lo sepa (el servidor la cerró por inactividad, se cayó el túnel SSH, se cortó la red): antes
-    /// de ejecutar se comprueba y, si no responde, se abre otra, sin que haya que desconectar y volver a conectar.
-    /// Devuelve true si hubo que reabrir una conexión que ya existía.
-    /// </summary>
-    private async Task<bool> EnsureOpenAsync(CancellationToken token)
-    {
-        bool reopened = _conn != null;
-        if (_conn?.State == System.Data.ConnectionState.Open)
-        {
-            bool recent = Environment.TickCount64 - _lastUsed < IdleCheckSeconds * 1000;
-            if (recent || await IsAliveAsync(_conn))
-            {
-                _lastUsed = Environment.TickCount64;
-                return false;
-            }
-        }
-
-        DropConnection();
-        try
-        {
-            await OpenNewAsync(token);
-        }
-        catch (Exception) when (reopened && Profile.UseSsh && !token.IsCancellationRequested)
-        {
-            // El túnel SSH puede haber quedado a medio caer: se descarta y se prueba una vez con uno nuevo.
-            // Solo si antes había conexión (las credenciales ya funcionaron): un primer intento fallido no se
-            // repite, para no doblar los intentos con una contraseña incorrecta.
-            DropConnection();
-            SshTunnels.Close(Profile);
-            await OpenNewAsync(token);
-        }
-        _lastUsed = Environment.TickCount64;
-        return reopened;
-    }
-
-    private async Task OpenNewAsync(CancellationToken token)
-    {
-        _conn = Profile.CreateConnection(CurrentDatabase);
-        if (_conn is Microsoft.Data.SqlClient.SqlConnection sqlServer)
-            sqlServer.InfoMessage += (_, e) => _serverMessages?.AppendLine(e.Message);
-        if (_conn is AdoNetCore.AseClient.AseConnection sybase)
-            sybase.InfoMessage += (_, e) => _serverMessages?.AppendLine((e.Message ?? "").TrimEnd('\r', '\n'));
-        await Db.OpenAsync(_conn, token);
-    }
-
-    /// <summary>Suelta la conexión sin esperar a que se cierre: si está caída, cerrarla puede tardar.</summary>
-    private void DropConnection()
-    {
-        var conn = _conn;
-        _conn = null;
-        if (conn != null)
-            _ = Task.Run(async () => { try { await conn.DisposeAsync(); } catch { } });
-    }
-
-    /// <summary>¿Responde la conexión? Una consulta mínima con un límite de tiempo corto.</summary>
-    private async Task<bool> IsAliveAsync(DbConnection conn)
-    {
-        if (Profile.Kind == DbKind.Sqlite) return true;   // un archivo local no se cae por inactividad
-        var ping = Task.Run(async () =>
-        {
-            await using var cmd = conn.CreateCommand();
-            cmd.CommandText = "SELECT 1";
-            cmd.CommandTimeout = PingTimeoutSeconds;
-            await cmd.ExecuteScalarAsync();
-        });
-        if (await Task.WhenAny(ping, Task.Delay(TimeSpan.FromSeconds(PingTimeoutSeconds))) != ping)
-        {
-            _ = ping.ContinueWith(t => _ = t.Exception, TaskScheduler.Default);   // terminará (o fallará) al soltar la conexión
-            return false;
-        }
-        try
-        {
-            await ping;
-            return true;
-        }
-        catch
-        {
-            return false;
-        }
-    }
-
-    /// <summary>Registro de la ejecución en curso, donde se anotan los mensajes del servidor (PRINT de SQL Server).</summary>
-    private StringBuilder? _serverMessages;
 
     /// <summary>
     /// Línea del editor donde está el error. SQL Server indica la línea dentro del lote; los demás, nada:
@@ -1519,29 +1429,13 @@ public partial class QueryTab : UserControl
         _ => statementLine,
     };
 
-    private async Task<string?> ReadCurrentDatabaseAsync()
-    {
-        try
-        {
-            // SQLite no cambia de base: siempre es "main".
-            if (Profile.Kind == DbKind.Sqlite || _conn?.State != System.Data.ConnectionState.Open) return null;
-            await using var cmd = _conn.CreateCommand();
-            cmd.CommandText = Db.IsTSql(Profile.Kind) ? "SELECT DB_NAME()" : "SELECT DATABASE()";
-            return (await cmd.ExecuteScalarAsync() as string)?.Trim();
-        }
-        catch
-        {
-            return null;
-        }
-    }
-
     private async Task RunStatementAsync(string sql, List<ResultSet> results, StringBuilder log, CancellationToken token)
     {
         log.AppendLine(Db.Prompt(Profile.Kind) + FirstLine(sql));
 
         var watch = Stopwatch.StartNew();
         int maxRows = MaxRows;
-        var outcome = await StatementRunner.RunAsync(_conn!, sql, maxRows, results, token, result =>
+        var outcome = await StatementRunner.RunAsync(Conn!, sql, maxRows, results, token, result =>
         {
             // Los datos solo se ven en la cuadrícula; aquí queda el registro de lo ocurrido.
             log.AppendLine($"{result.Rows.Count} filas en el conjunto ({Seconds(watch)})");
