@@ -2052,7 +2052,7 @@ public partial class MainWindow : Window
         {
             if (area.Window == null || area.Status == null) continue;
             var tab = VisibleTab(area);
-            area.Window.Title = tab != null ? $"{area.Name} · {tab.Title} - {TargetLabel(tab)} - {App.Name}" : $"{area.Name} - {App.Name}";
+            area.Window.Title = tab != null ? $"{area.Name} · {tab.Title} - {TitleConnection(tab)} - {App.Name}" : $"{area.Name} - {App.Name}";
             area.Status.Update(tab, "Listo");
             if (area.CancelButton != null) area.CancelButton.IsEnabled = tab is { IsRunning: true };
             if (area.ExecuteButton != null) area.ExecuteButton.IsEnabled = tab is { IsRunning: false };
@@ -2067,6 +2067,10 @@ public partial class MainWindow : Window
     /// A qué apunta la pestaña, para su título. En SQLite la base siempre se llama "main", así que se usa
     /// el nombre de la conexión; en MySQL, la base, y la conexión si hay más de una abierta.
     /// </summary>
+    /// <summary>La conexión de la pestaña para el título de la ventana: su nombre y el usuario conectado.</summary>
+    internal static string TitleConnection(QueryTab tab) =>
+        tab.Profile.UserLabel is { } user ? $"{tab.Profile.Name} ({user})" : tab.Profile.Name;
+
     private string TargetLabel(QueryTab tab) =>
         tab.IsOffline ? "sin conexión"
         : tab.Profile.Kind == DbKind.Sqlite ? tab.Profile.Name
@@ -2112,7 +2116,7 @@ public partial class MainWindow : Window
         // La barra de la principal muestra la pestaña visible de esta ventana (no la de una flotante).
         StatusView.Update(VisibleTab(_main), _databases.Count > 0 ? "Listo" : "Sin conexión");
         var mainTab = VisibleTab(_main);
-        Title = mainTab != null ? $"{mainTab.Title} - {mainTab.Profile.Name} - {App.Name}" : App.Name;
+        Title = mainTab != null ? $"{mainTab.Title} - {TitleConnection(mainTab)} - {App.Name}" : App.Name;
 
         // Deshacer y Rehacer solo están disponibles si hay algo que deshacer o rehacer.
         UndoButton.IsEnabled = UndoMenuItem.IsEnabled = tab?.SqlEditor.CanUndo == true;

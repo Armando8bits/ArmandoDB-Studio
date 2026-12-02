@@ -62,6 +62,13 @@ public class ConnectionProfile
     [JsonIgnore] public string SshPassword { get; set; } = "";
     [JsonIgnore] public string SshPassphrase { get; set; } = "";
 
+    /// <summary>El usuario con el que se conecta ("Windows" en SQL Server con seguridad integrada); null en SQLite, que no tiene.</summary>
+    [JsonIgnore]
+    public string? UserLabel =>
+        Kind == DbKind.Sqlite ? null
+        : Kind == DbKind.SqlServer && IntegratedSecurity ? "Windows"
+        : string.IsNullOrWhiteSpace(User) ? null : User;
+
     /// <summary>"usuario@servidor:puerto"; en SQL Server, sin puerto si hay instancia y "Windows" si no hay usuario.</summary>
     [JsonIgnore]
     private string ServerLabel =>
