@@ -178,6 +178,16 @@ public partial class QueryTab : UserControl
         ResultTabs.SelectionChanged += (_, e) => { if (ReferenceEquals(e.OriginalSource, ResultTabs)) RevealResults(); };
 
         Editor.Options.ConvertTabsToSpaces = true;
+        // Ctrl+C / Ctrl+X sin selección no copian la línea entera: esa copia "de línea" se pega encima de la línea actual,
+        // y parece que Ctrl+V duplica la línea en lugar de pegar lo que se copió.
+        Editor.Options.CutCopyWholeLine = false;
+        // Visual Studio y otros editores marcan lo copiado sin selección como "línea entera" (MSDEVLineSelect) y lo dejan con su
+        // salto de línea final. Aquí se pega siempre como texto en el cursor, sin ese salto que partiría la línea donde se pega.
+        DataObject.AddPastingHandler(Editor.TextArea, (_, e) =>
+        {
+            if (e.DataObject.GetDataPresent("MSDEVLineSelect") && e.DataObject.GetData(DataFormats.UnicodeText) is string text)
+                e.DataObject = new DataObject(DataFormats.UnicodeText, text.TrimEnd((char)13, (char)10));
+        });
         Messages.TextArea.TextView.LineTransformers.Add(new ErrorLineColorizer());
         PlanView.TextArea.TextView.LineTransformers.Add(new ErrorLineColorizer());
         foreach (var editor in new[] { Editor, Messages, PlanView })
