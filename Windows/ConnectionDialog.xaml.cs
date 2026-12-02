@@ -240,7 +240,7 @@ public partial class ConnectionDialog : Window
 
         if (IsSqlite)
         {
-            string file = FileBox.Text.Trim().Trim('"');
+            string file = FileBox.Text.Trim().Trim('"').Trim();
             if (file.Length == 0)
                 return Invalid("Indica el archivo de la base de datos SQLite.", FileBox);
             try

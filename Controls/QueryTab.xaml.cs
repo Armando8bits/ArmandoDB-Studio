@@ -1037,6 +1037,8 @@ public partial class QueryTab : UserControl
             failed = transportFailed = true;
         }
 
+        // Pedir cancelar es cancelar, aunque el servidor interrumpa la consulta sin error (SLEEP() devuelve 1 en vez de fallar).
+        if (token.IsCancellationRequested) cancelled = true;
         watch.Stop();
         _cts.Dispose();
         _cts = null;
@@ -1174,6 +1176,7 @@ public partial class QueryTab : UserControl
             session.Drop();   // falló abrirla o se cortó: la próxima vez se abre otra
         }
 
+        if (token.IsCancellationRequested) cancelled = true;
         watch.Stop();
         _cts.Dispose();
         _cts = null;

@@ -95,7 +95,24 @@ public static class StatementRunner
         {
             // Valores que .NET no puede representar (p. ej. fechas fuera de rango).
             try { return reader.GetString(index); }
-            catch { return "<valor ilegible>"; }
+            catch
+            {
+                // Un DECIMAL de más de 28 dígitos (MySQL admite 65, SQL Server 38): no cabe en un decimal de .NET, pero
+                // el propio controlador lo da exacto, como texto.
+                try
+                {
+                    return reader switch
+                    {
+                        MySqlConnector.MySqlDataReader mysql => mysql.GetMySqlDecimal(index).ToString(),
+                        Microsoft.Data.SqlClient.SqlDataReader sqlServer => sqlServer.GetSqlDecimal(index).ToString(),
+                        _ => "<valor ilegible>",
+                    };
+                }
+                catch
+                {
+                    return "<valor ilegible>";
+                }
+            }
         }
     }
 }

@@ -13,6 +13,12 @@ public static class SqlFormatter
 {
     private const string Indent = "    ";
 
+    /// <summary>
+    /// Niveles de sangría como máximo. Sin tope, un SQL con miles de subconsultas anidadas (generado por una herramienta)
+    /// daría un resultado de decenas de millones de caracteres: la sangría crece con el nivel en cada una de sus líneas.
+    /// </summary>
+    private const int MaxIndentLevels = 16;
+
     private enum Kind { Word, Quoted, String, Number, LineComment, BlockComment, Symbol }
 
     private sealed record Token(Kind Kind, string Text)
@@ -151,7 +157,7 @@ public static class SqlFormatter
         {
             if (lineStart)
             {
-                for (int n = 0; n < lineIndent; n++) output.Append(Indent);
+                for (int n = 0; n < Math.Min(lineIndent, MaxIndentLevels); n++) output.Append(Indent);
                 lineStart = false;
             }
             else if (space)
