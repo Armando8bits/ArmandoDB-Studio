@@ -107,6 +107,8 @@ public partial class QueryTab : UserControl
         return true;
     }
     public bool HasText => !string.IsNullOrWhiteSpace(Editor.Text);
+    /// <summary>Hay una cuadrícula de resultados a la vista (lo que se perdería al cerrar la pestaña).</summary>
+    public bool HasResults => _grids.Count > 0;
     /// <summary>Es la única pestaña abierta sobre su script: cerrarla es cerrar el script.</summary>
     public bool IsLastView => Script.Views.Count <= 1;
     /// <summary>":2", ":3"... para distinguir las vistas de un mismo script; vacío si solo hay una.</summary>

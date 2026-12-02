@@ -617,7 +617,7 @@ public partial class MainWindow : Window
             "Ctrl+Mayús+L\t\tFiltrar los resultados\n" +
             "Ctrl+B\t\t\tMostrar u ocultar el explorador\n" +
             "Alt o F10\t\t\tMostrar el menú si está oculto\n" +
-            "F2\t\t\tCambiar el nombre de la pestaña (si no tiene archivo)\n" +
+            "F2 o doble clic\tCambiar el nombre de la pestaña (si no tiene archivo)\n" +
             "Alt+← / →\t\tPaneles: la pestaña actual a la izquierda o a la derecha, el resto al otro lado\n" +
             "Alt+↑ / ↓\t\tPaneles: la pestaña actual arriba o abajo, el resto al otro lado\n" +
             "Alt+Intro\t\tUn solo panel\n" +
@@ -1154,12 +1154,7 @@ public partial class MainWindow : Window
         pin.Click += (_, _) => TogglePin(entry);
         close.Click += (_, _) => CloseTab(entry);
 
-        header.MouseLeftButtonDown += (_, e) =>
-        {
-            Select(entry);
-            _dragCandidate = entry;
-            _dragStart = e.GetPosition(this);
-        };
+        header.MouseLeftButtonDown += (_, e) => e.Handled |= HeaderPressed(entry, e.ClickCount, e.GetPosition(this));
         header.MouseLeftButtonUp += (_, _) => _dragCandidate = null;
         header.MouseDown += (_, e) =>
         {
@@ -1291,6 +1286,24 @@ public partial class MainWindow : Window
         RebuildStrips();
         Select(entry);
         return tab;
+    }
+
+    /// <summary>
+    /// Se pulsó el encabezado de una pestaña: la selecciona y puede empezar un arrastre. Con doble clic la renombra (como F2)
+    /// y no hay arrastre. Devuelve true si el doble clic ya está atendido.
+    /// </summary>
+    private bool HeaderPressed(TabEntry entry, int clickCount, Point position)
+    {
+        Select(entry);
+        if (clickCount == 2)
+        {
+            _dragCandidate = null;
+            RenameTab(entry);
+            return true;
+        }
+        _dragCandidate = entry;
+        _dragStart = position;
+        return false;
     }
 
     private void RebuildStrips(bool animate = false)
@@ -1729,13 +1742,53 @@ public partial class MainWindow : Window
 
         var active = ActiveEntry;
         var first = area.Groups[0];
-        foreach (var entry in _tabs.Where(t => t.Group.Area == area && t.Group != first).ToList())
-            MoveToGroup(entry, first);
+        var moved = _tabs.Where(t => t.Group.Area == area && t.Group != first).ToList();
+        foreach (var entry in moved) MoveToGroup(entry, first);
+
+        // Las vistas duplicadas del panel que se quita sobran: el script ya se ve en el panel que queda.
+        var survivors = new Dictionary<TabEntry, TabEntry>();
+        foreach (var copy in DuplicateViewsToClose(moved))
+        {
+            var original = _tabs.First(t => t != copy && t.Tab.Script == copy.Tab.Script);
+            if (!ConfirmCloseCopy(copy)) continue;
+            survivors[copy] = original;
+            CloseTab(copy, ask: false);
+        }
+        if (active != null && survivors.TryGetValue(active, out var kept)) active = kept;   // la que se miraba era la copia
+
         if (active != null) first.Selected = active;
         RemoveEmptyGroups();
         RefreshTabs();
         SaveSessions();
         active?.Tab.FocusEditor();
+    }
+
+    /// <summary>
+    /// De las pestañas que llegan al quitar un panel, las que son otra vista de un script que ya se ve en el panel
+    /// que queda (o en una de las que llegan antes). Siempre sobrevive una vista de cada script.
+    /// </summary>
+    private List<TabEntry> DuplicateViewsToClose(List<TabEntry> moved)
+    {
+        var copies = new List<TabEntry>();
+        foreach (var entry in moved)
+        {
+            bool otherStays = _tabs.Any(t => t != entry && t.Tab.Script == entry.Tab.Script && !copies.Contains(t)
+                && (!moved.Contains(t) || moved.IndexOf(t) < moved.IndexOf(entry)));
+            if (otherStays) copies.Add(entry);
+        }
+        return copies;
+    }
+
+    /// <summary>
+    /// ¿Se cierra esta copia? Sin resultados, sí, sin preguntar; con ellos se pregunta, porque al cerrarla se pierden
+    /// (el texto no: lo conserva la otra vista). Una copia que está ejecutando no se toca.
+    /// </summary>
+    private bool ConfirmCloseCopy(TabEntry copy)
+    {
+        var tab = copy.Tab;
+        if (tab.IsRunning) return false;
+        if (!tab.HasResults) return true;
+        return _confirmCloseCopy($"La vista duplicada \"{NameOf(tab)}\" tiene resultados que se perderán al cerrarla (el texto no: lo conserva la otra vista).\n\n¿Cerrarla?");
     }
 
     // ---------- Ventanas flotantes ----------

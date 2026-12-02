@@ -15,13 +15,19 @@ internal sealed class Groups
     public List<string> Questions { get; } = new();
     /// <summary>La respuesta a las siguientes preguntas.</summary>
     public bool Answer { get; set; } = true;
+    /// <summary>El nombre que se da cuando se pide uno para una pestaña (null: se cancela), y los nombres de partida que se ofrecieron.</summary>
+    public string? NameToGive { get; set; }
+    public List<string> NameOffers { get; } = new();
 
     public Groups(ConnectionProfile profile)
     {
         Profile = profile;
         Main.AddConnection(profile, profile.Database ?? "main");
-        typeof(MainWindow).GetField("_confirmSession", Private)!.SetValue(Main.Window,
-            (Func<string, bool>)(question => { Questions.Add(question); return Answer; }));
+        Func<string, bool> answer = question => { Questions.Add(question); return Answer; };
+        typeof(MainWindow).GetField("_confirmSession", Private)!.SetValue(Main.Window, answer);
+        typeof(MainWindow).GetField("_confirmCloseCopy", Private)!.SetValue(Main.Window, answer);
+        typeof(MainWindow).GetField("_askTabName", Private)!.SetValue(Main.Window,
+            (Func<System.Windows.Window, string, string?>)((_, current) => { NameOffers.Add(current); return NameToGive; }));
     }
 
     public QueryTab NewTab(string? database = null) => NewTab(Profile, database ?? Profile.Database ?? "main");

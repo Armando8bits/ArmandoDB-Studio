@@ -95,11 +95,14 @@ public partial class MainWindow
 
     // ---------- Nombre de la pestaña ----------
 
+    /// <summary>Pregunta el nombre nuevo de una pestaña (el actual, de partida); null si se cancela. (Las pruebas la sustituyen.)</summary>
+    private Func<Window, string, string?> _askTabName = (owner, current) =>
+        PromptDialog.Ask(owner, "Cambiar nombre de la pestaña", "Nombre (se propone al guardar el archivo):", current, maxLength: 60);
+
     private void RenameTab(TabEntry entry)
     {
         if (!entry.Tab.CanRename) return;
-        var owner = GetWindow(entry.Header) ?? this;
-        if (PromptDialog.Ask(owner, "Cambiar nombre de la pestaña", "Nombre (se propone al guardar el archivo):", entry.Tab.Title, maxLength: 60) is { } name)
+        if (_askTabName(GetWindow(entry.Header) ?? this, entry.Tab.Title) is { } name)
             SetTabName(entry, name);
     }
 

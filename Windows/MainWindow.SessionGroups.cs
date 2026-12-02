@@ -26,9 +26,14 @@ public partial class MainWindow
     /// <summary>Pregunta de sí o no antes de perder una sesión. (Las pruebas la sustituyen.)</summary>
     private Func<string, bool> _confirmSession = null!;
 
+    /// <summary>Pregunta de sí o no antes de cerrar una vista duplicada con resultados. (Las pruebas la sustituyen.)</summary>
+    private Func<string, bool> _confirmCloseCopy = null!;
+
     private void InitializeSessionGroups()
     {
         _confirmSession = text => MessageBox.Show(this, text, GroupDialogTitle, MessageBoxButton.YesNo, MessageBoxImage.Warning,
+            MessageBoxResult.No) == MessageBoxResult.Yes;
+        _confirmCloseCopy = text => MessageBox.Show(this, text, "Vista duplicada", MessageBoxButton.YesNo, MessageBoxImage.Question,
             MessageBoxResult.No) == MessageBoxResult.Yes;
         _keepAliveTimer.Tick += (_, _) =>
         {

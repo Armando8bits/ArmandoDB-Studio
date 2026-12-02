@@ -19,15 +19,11 @@ public partial class MainWindow
 
     private void InitializeGroupsView()
     {
-        GroupsTree.MouseDoubleClick += (_, e) =>
-        {
-            if (ItemAt(e.OriginalSource) is { Tag: TabEntry entry }) GoTo(entry);
-        };
+        // Doble clic en un elemento (o Intro): ir a su pestaña. La flecha de plegar y desplegar conserva su función.
+        GroupsTree.PreviewMouseLeftButtonDown += (_, e) => e.Handled |= TreeClicked(e.OriginalSource, e.ClickCount);
         GroupsTree.PreviewKeyDown += (_, e) =>
         {
-            if (e.Key != Key.Enter || GroupsTree.SelectedItem is not TreeViewItem { Tag: TabEntry entry }) return;
-            e.Handled = true;
-            GoTo(entry);
+            if (e.Key == Key.Enter && GroupsTree.SelectedItem is TreeViewItem item && OpenNode(item)) e.Handled = true;
         };
         // El clic derecho no selecciona en un árbol: sin esto el menú saldría sobre el elemento anterior.
         GroupsTree.PreviewMouseRightButtonDown += (_, e) =>
@@ -38,8 +34,47 @@ public partial class MainWindow
         };
     }
 
-    private TreeViewItem? ItemAt(object? source) =>
-        source is DependencyObject element ? ItemsControl.ContainerFromElement(GroupsTree, element) as TreeViewItem : null;
+    /// <summary>Clic en el árbol: con doble clic sobre un elemento (no sobre su flecha) va a su pestaña. true si lo atendió.</summary>
+    private bool TreeClicked(object? source, int clickCount) =>
+        clickCount == 2 && !IsExpander(source) && ItemAt(source) is { } item && OpenNode(item);
+
+    /// <summary>¿Es la flecha que pliega o despliega un nodo? (Está dentro de un botón de la plantilla del elemento.)</summary>
+    private static bool IsExpander(object? source)
+    {
+        for (var element = source as DependencyObject; element != null;
+             element = element is System.Windows.Media.Visual ? System.Windows.Media.VisualTreeHelper.GetParent(element) : LogicalTreeHelper.GetParent(element))
+            if (element is System.Windows.Controls.Primitives.ToggleButton) return true;
+        return false;
+    }
+
+    /// <summary>
+    /// "Ir a la pestaña" desde cualquier nodo: la pestaña misma; de una ventana o un grupo, la que se está viendo en él
+    /// (la actual si está entre sus pestañas, si no la visible de su panel, si no la primera). false si no tiene ninguna.
+    /// </summary>
+    private bool OpenNode(TreeViewItem item)
+    {
+        var entry = item.Tag as TabEntry;
+        if (entry == null)
+        {
+            var tabs = DescendantTabs(item).ToList();
+            entry = tabs.FirstOrDefault(t => t == ActiveEntry) ?? tabs.FirstOrDefault(t => t.Group.Selected == t) ?? tabs.FirstOrDefault();
+        }
+        if (entry == null) return false;
+        GoTo(entry);
+        return true;
+    }
+
+    private static IEnumerable<TabEntry> DescendantTabs(TreeViewItem item) =>
+        item.Items.OfType<TreeViewItem>().SelectMany(child => child.Tag is TabEntry tab ? new[] { tab } : DescendantTabs(child));
+
+    /// <summary>El nodo del árbol (el más interno) que contiene al elemento, sea cual sea su nivel.</summary>
+    private static TreeViewItem? ItemAt(object? source)
+    {
+        for (var element = source as DependencyObject; element != null;
+             element = element is System.Windows.Media.Visual ? System.Windows.Media.VisualTreeHelper.GetParent(element) : LogicalTreeHelper.GetParent(element))
+            if (element is TreeViewItem item) return item;
+        return null;
+    }
 
     private void LeftTab_Click(object sender, RoutedEventArgs e) => ShowLeftTab(sender == GroupsTabButton);
 
