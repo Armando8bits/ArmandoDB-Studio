@@ -1875,14 +1875,13 @@ public partial class QueryTab : UserControl
 
     private static void SortBy(DataGrid grid, DataGridColumn column, ListSortDirection? direction)
     {
-        var view = CollectionViewSource.GetDefaultView(grid.ItemsSource);
-        view.SortDescriptions.Clear();
+        var view = (ListCollectionView)CollectionViewSource.GetDefaultView(grid.ItemsSource);
+        // El orden propio (ver CellOrder): el de .NET falla con un entero y un decimal en la misma columna y con binarios.
+        view.CustomSort = direction is { } dir
+            ? new CellOrder.ByColumn(grid.Columns.IndexOf(column), dir == ListSortDirection.Descending, (IList<object?[]>)grid.ItemsSource)
+            : null;
         foreach (var other in grid.Columns) other.SortDirection = null;
-        if (direction is { } dir)
-        {
-            view.SortDescriptions.Add(new SortDescription(column.SortMemberPath, dir));
-            column.SortDirection = dir;
-        }
+        if (direction is { } shown) column.SortDirection = shown;
     }
 
     /// <summary>Guarda las filas visibles de la cuadrícula (con su filtro y orden) en el formato elegido.</summary>

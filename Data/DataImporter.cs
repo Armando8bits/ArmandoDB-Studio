@@ -110,8 +110,29 @@ public static class DataImporter
 
     // ---------- Excel ----------
 
+    /// <summary>Lo máximo que admite Excel. Un archivo que declara más es un archivo dañado (o hecho para colgar el programa).</summary>
+    public const int MaxExcelRows = 1_048_576, MaxExcelColumns = 16_384;
+
     /// <summary>Primera hoja de un .xlsx. Los números y las fechas llegan como tales; el resto, como texto.</summary>
+    /// <exception cref="InvalidDataException">No es un libro de Excel, está dañado o declara filas o columnas imposibles.</exception>
     public static ImportSource ReadXlsx(string path, bool firstRowHeaders)
+    {
+        try
+        {
+            return ReadXlsxCore(path, firstRowHeaders);
+        }
+        catch (Exception ex) when (ex is System.Xml.XmlException or FormatException or OverflowException)
+        {
+            // El XML roto o un número mal escrito en el archivo salen como el mismo error que un libro que no lo es.
+            throw new InvalidDataException("El archivo no es un libro de Excel válido: alguna de sus partes está dañada (" + ex.Message + ").", ex);
+        }
+    }
+
+    /// <summary>Los textos de un elemento, sin los fonéticos (lectura en kana de un texto en kanji), que no son parte del valor.</summary>
+    private static string TextOf(XElement element, XNamespace main) =>
+        string.Concat(element.Descendants(main + "t").Where(t => t.Parent?.Name != main + "rPh").Select(t => t.Value));
+
+    private static ImportSource ReadXlsxCore(string path, bool firstRowHeaders)
     {
         XNamespace main = "http://schemas.openxmlformats.org/spreadsheetml/2006/main";
         XNamespace rel = "http://schemas.openxmlformats.org/officeDocument/2006/relationships";
@@ -137,7 +158,7 @@ public static class DataImporter
 
         // Textos compartidos (cada uno puede venir en varios trozos con formato).
         var shared = Load("xl/sharedStrings.xml")?.Descendants(main + "si")
-            .Select(si => string.Concat(si.Descendants(main + "t").Select(t => t.Value))).ToList() ?? new List<string>();
+            .Select(si => TextOf(si, main)).ToList() ?? new List<string>();
 
         // Estilos: para saber qué celdas numéricas son en realidad fechas.
         var styles = Load("xl/styles.xml");
@@ -161,6 +182,8 @@ public static class DataImporter
             }
             // Las filas vacías intermedias tampoco: se respetan según su número de fila.
             int rowNumber = (int?)rowElement.Attribute("r") ?? rows.Count + 1;
+            if (rowNumber < 1 || rowNumber > MaxExcelRows)
+                throw new InvalidDataException($"El archivo no es un libro de Excel válido: declara la fila {rowNumber:N0} y Excel admite hasta {MaxExcelRows:N0}.");
             while (rows.Count < rowNumber - 1) rows.Add(Array.Empty<object?>());
             rows.Add(cells.ToArray());
         }
@@ -172,12 +195,12 @@ public static class DataImporter
     {
         string type = (string?)cell.Attribute("t") ?? "n";
         string? value = (string?)cell.Element(main + "v");
-        if (type == "inlineStr") return string.Concat(cell.Descendants(main + "t").Select(t => t.Value));
+        if (type == "inlineStr") return TextOf(cell, main);
         if (value == null) return null;
 
         switch (type)
         {
-            case "s": return int.TryParse(value, out int index) && index < shared.Count ? shared[index] : value;
+            case "s": return int.TryParse(value, out int index) && index >= 0 && index < shared.Count ? shared[index] : value;
             case "b": return value == "1" ? 1L : 0L;
             case "str" or "e": return value;
         }
@@ -207,13 +230,15 @@ public static class DataImporter
     private static int? ColumnIndex(string? reference)
     {
         if (string.IsNullOrEmpty(reference)) return null;
-        int index = 0;
+        long index = 0;
         foreach (char c in reference)
         {
             if (!char.IsLetter(c)) break;
             index = index * 26 + (char.ToUpperInvariant(c) - 'A' + 1);
+            if (index > MaxExcelColumns)
+                throw new InvalidDataException($"El archivo no es un libro de Excel válido: declara la columna \"{reference}\" y Excel admite hasta {MaxExcelColumns:N0} (XFD).");
         }
-        return index == 0 ? null : index - 1;
+        return index == 0 ? null : (int)index - 1;
     }
 
     private static ImportSource Build(List<object?[]> rows, bool firstRowHeaders, string description)

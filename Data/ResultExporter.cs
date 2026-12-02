@@ -90,6 +90,12 @@ public static class ResultExporter
         const string Rels = "http://schemas.openxmlformats.org/package/2006/relationships";
         const string OfficeRels = "http://schemas.openxmlformats.org/officeDocument/2006/relationships";
 
+        // Más allá de esos límites el archivo se escribiría, pero Excel diría que está dañado.
+        if (columns.Length > DataImporter.MaxExcelColumns)
+            throw new InvalidOperationException($"Excel admite como máximo 16.384 columnas y este resultado tiene {columns.Length:N0}. Guárdalo como CSV.");
+        if (rows.Count + 1 > DataImporter.MaxExcelRows)
+            throw new InvalidOperationException($"Excel admite como máximo 1.048.576 filas (con el encabezado) y este resultado tiene {rows.Count:N0}. Guárdalo como CSV.");
+
         using var file = new FileStream(path, FileMode.Create, FileAccess.Write);
         using var zip = new ZipArchive(file, ZipArchiveMode.Create);
 
@@ -158,8 +164,9 @@ public static class ResultExporter
                     xml.WriteAttributeString("t", "b");
                     xml.WriteElementString("v", b ? "1" : "0");
                     break;
-                // Excel no sabe mostrar fechas anteriores a 1900: esas van como texto.
-                case DateTime d when d.Year >= 1900:
+                // Excel no sabe mostrar fechas anteriores a 1900, y cuenta un 29 de febrero de 1900 que no existió: hasta el
+                // 28 de febrero sus números de fecha no coinciden con los de .NET (saldría un día de más). Esas van como texto.
+                case DateTime d when d >= new DateTime(1900, 3, 1):
                     xml.WriteAttributeString("s", "2");
                     xml.WriteElementString("v", d.ToOADate().ToString("R", CultureInfo.InvariantCulture));
                     break;
@@ -187,7 +194,12 @@ public static class ResultExporter
             xml.WriteStartElement("is");
             xml.WriteStartElement("t");
             text = CleanForXml(text);
-            if (text.Length > 32767) text = text[..32767];   // límite de una celda de Excel
+            if (text.Length > 32767)
+            {
+                // Límite de una celda de Excel; sin partir por la mitad un carácter de dos partes (un emoji), que no se podría escribir.
+                int cut = char.IsHighSurrogate(text[32766]) ? 32766 : 32767;
+                text = text[..cut];
+            }
             if (text.Length > 0 && (char.IsWhiteSpace(text[0]) || char.IsWhiteSpace(text[^1])))
                 xml.WriteAttributeString("xml", "space", null, "preserve");
             xml.WriteString(text);
