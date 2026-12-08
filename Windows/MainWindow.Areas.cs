@@ -11,9 +11,9 @@ namespace MySmdb;
 public partial class MainWindow
 {
     /// <summary>"Ventana 2", "Ventana 3"...: el primer número libre. La principal es la "Ventana principal".</summary>
-    private string FreeWindowName()
+    private string FreeWindowName(WorkContext? context = null)
     {
-        var used = _areas.Select(a => a.Name).ToHashSet(StringComparer.OrdinalIgnoreCase);
+        var used = AreasOf(_areas, context ?? _activeContext).Select(a => a.Name).ToHashSet(StringComparer.OrdinalIgnoreCase);
         int number = 2;
         while (used.Contains($"Ventana {number}")) number++;
         return $"Ventana {number}";
@@ -39,7 +39,8 @@ public partial class MainWindow
 
     private void BringToFront(GroupArea area)
     {
-        if (area == _main) Activate();
+        if (area.Context is { } context && context != _activeContext) SwitchContext(context);
+        if (area.IsMain) Activate();
         else area.Window?.Activate();
     }
 
@@ -89,7 +90,7 @@ public partial class MainWindow
     {
         menu.Items.Clear();
         menu.Items.Add(Item("Ventana nueva", () => move(null)));
-        foreach (var area in _areas.Where(a => a != current).ToList())
+        foreach (var area in ActiveAreas.Where(a => a != current).ToList())
             menu.Items.Add(Item(AreaLabel(area), () => move(area)));
     }
 

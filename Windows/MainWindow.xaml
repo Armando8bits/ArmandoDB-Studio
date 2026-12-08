@@ -215,6 +215,13 @@
                 </DockPanel>
                 <!-- Ventanas, grupos de sesión y pestañas; se arma en código (MainWindow.GroupsView.cs). -->
                 <DockPanel x:Name="GroupsView" Visibility="Collapsed">
+                    <!-- Contextos: solo se ven las ventanas, grupos y pestañas del elegido. -->
+                    <DockPanel DockPanel.Dock="Top" Margin="4">
+                        <Button x:Name="ContextMenuButton" DockPanel.Dock="Right" Content="⋯" Width="26" Margin="4,0,0,0"
+                                ToolTip="Nuevo contexto, cambiar nombre, color y eliminar" Click="ContextMenuButton_Click"/>
+                        <ComboBox x:Name="ContextCombo" ToolTip="Contexto: solo se ven sus ventanas, grupos y pestañas"
+                                  SelectionChanged="ContextCombo_SelectionChanged"/>
+                    </DockPanel>
                     <TreeView x:Name="GroupsTree" BorderThickness="0"/>
                 </DockPanel>
                 </Grid>

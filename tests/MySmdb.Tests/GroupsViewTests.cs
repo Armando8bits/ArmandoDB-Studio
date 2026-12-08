@@ -218,7 +218,7 @@ public class GroupsViewTests
 
         var menu = Find(groups, t => t.StartsWith("Precondiciones")).ContextMenu!;
         Open(menu);
-        Assert.Equal(new[] { "Ir a la pestaña", "Cambiar nombre...", "Grupo de sesión", "Mover a una ventana", "Cerrar" }, Headers(menu));
+        Assert.Equal(new[] { "Ir a la pestaña", "Cambiar nombre...", "Grupo de sesión", "Mover a una ventana", "Mover a un contexto", "Cerrar" }, Headers(menu));
         var items = menu.Items.OfType<MenuItem>().ToDictionary(i => (string)i.Header);
         Assert.True(items["Cambiar nombre..."].IsEnabled);
         Assert.Contains("Quitar del grupo", Headers(items["Grupo de sesión"]));
@@ -265,7 +265,7 @@ public class GroupsViewTests
 
         var menu = Tree(groups).Items.OfType<TreeViewItem>().Single().ContextMenu!;
         Open(menu);
-        Assert.Equal(new[] { "Traer al frente" }, Headers(menu));
+        Assert.Equal(new[] { "Traer al frente", "Mover a un contexto" }, Headers(menu));
         groups.Main.Call("RefreshGroupsView", true);
         groups.Main.Call("RefreshGroupsView", true);
         Assert.Single(Tree(groups).Items);

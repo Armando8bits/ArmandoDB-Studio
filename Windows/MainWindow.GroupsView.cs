@@ -111,8 +111,9 @@ public partial class MainWindow
         if (GroupsView.Visibility != Visibility.Visible) return;
 
         var current = ActiveEntry;
-        var windows = _areas.Select(area => (Area: area, Tabs: _tabs.Where(t => t.Group.Area == area).ToList())).ToList();
-        string signature = string.Join("\n", windows.Select(w => $"w|{w.Area.Name}|" + string.Join("|", w.Tabs.Select(t =>
+        string contexts = RefreshContextSelector();
+        var windows = ActiveAreas.Select(area => (Area: area, Tabs: _tabs.Where(t => t.Group.Area == area).ToList())).ToList();
+        string signature = contexts + "\n" + string.Join("\n", windows.Select(w => $"w|{w.Area.Name}|" + string.Join("|", w.Tabs.Select(t =>
             $"{t.Tab.Group?.Id}/{t.Tab.Group?.Name}/{t.Tab.Group?.Color}/{t.Tab.Group?.Collapsed}/{TabText(t)}/{t == current}"))));
         if (!force && signature == _groupsSignature) return;
         _groupsSignature = signature;
@@ -183,9 +184,11 @@ public partial class MainWindow
         menu.Items.Add(rename);
         var session = new MenuItem { Header = "Grupo de sesión" };
         var windows = new MenuItem { Header = "Mover a una ventana" };
+        var contexts = new MenuItem { Header = "Mover a un contexto" };
         menu.Items.Add(new Separator());
         menu.Items.Add(session);
         menu.Items.Add(windows);
+        menu.Items.Add(contexts);
         menu.Items.Add(new Separator());
         menu.Items.Add(Item("Cerrar", () => CloseTab(entry)));
         menu.Opened += (_, _) =>
@@ -193,6 +196,7 @@ public partial class MainWindow
             rename.IsEnabled = entry.Tab.CanRename;
             FillSessionMenu(session, entry);
             FillWindowsMenu(windows, entry.Group.Area, area => MoveToArea(entry, area));
+            FillContextsMenu(contexts, entry.Group.Area.Context, target => MoveToContext(entry, target));
         };
         MenuIcons.Apply(menu);
         return menu;
@@ -202,6 +206,10 @@ public partial class MainWindow
     {
         var menu = new ContextMenu();
         menu.Items.Add(Item("Traer al frente", () => BringToFront(area)));
+        var contexts = new MenuItem { Header = "Mover a un contexto" };
+        menu.Items.Add(contexts);
+        menu.Opened += (_, _) => FillContextsMenu(contexts, area.Context, target => MoveAreaToContext(area, target));
+        MenuIcons.Apply(menu);
         return menu;
     }
 }

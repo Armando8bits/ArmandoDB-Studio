@@ -17,6 +17,16 @@ internal sealed class Groups
     public bool Answer { get; set; } = true;
     /// <summary>El nombre que se da cuando se pide uno para una pestaña (null: se cancela), y los nombres de partida que se ofrecieron.</summary>
     public string? NameToGive { get; set; }
+    /// <summary>Lo que se contesta a "¿Guardar los cambios?", las ventanas sobre las que se preguntó y qué hacer mientras el aviso está abierto.</summary>
+    public System.Windows.MessageBoxResult SaveAnswer { get; set; } = System.Windows.MessageBoxResult.No;
+    public List<System.Windows.Window> SaveOwners { get; } = new();
+    /// <summary>Contextos: el nombre que se da al pedirlo (null: se cancela), las respuestas a confirmar y los avisos que salieron.</summary>
+    public string? ContextNameToGive { get; set; }
+    public bool ContextConfirmAnswer { get; set; } = true;
+    public List<string> ContextQuestions { get; } = new();
+    public List<string> ContextNotices { get; } = new();
+    public List<string> ContextNameOffers { get; } = new();
+    public Action? WhileAsking { get; set; }
     public List<string> NameOffers { get; } = new();
 
     public Groups(ConnectionProfile profile)
@@ -26,6 +36,14 @@ internal sealed class Groups
         Func<string, bool> answer = question => { Questions.Add(question); return Answer; };
         typeof(MainWindow).GetField("_confirmSession", Private)!.SetValue(Main.Window, answer);
         typeof(MainWindow).GetField("_confirmCloseCopy", Private)!.SetValue(Main.Window, answer);
+        typeof(MainWindow).GetField("_askContextName", Private)!.SetValue(Main.Window,
+            (Func<System.Windows.Window, string, string?>)((_, current) => { ContextNameOffers.Add(current); return ContextNameToGive; }));
+        typeof(MainWindow).GetField("_confirmContext", Private)!.SetValue(Main.Window,
+            (Func<System.Windows.Window, string, bool>)((_, text) => { ContextQuestions.Add(text); return ContextConfirmAnswer; }));
+        typeof(MainWindow).GetField("_tellContext", Private)!.SetValue(Main.Window,
+            (Action<System.Windows.Window, string>)((_, text) => ContextNotices.Add(text)));
+        typeof(MainWindow).GetField("_askSave", Private)!.SetValue(Main.Window,
+            (Func<System.Windows.Window, string, System.Windows.MessageBoxResult>)((owner, _) => { SaveOwners.Add(owner); WhileAsking?.Invoke(); return SaveAnswer; }));
         typeof(MainWindow).GetField("_askTabName", Private)!.SetValue(Main.Window,
             (Func<System.Windows.Window, string, string?>)((_, current) => { NameOffers.Add(current); return NameToGive; }));
     }

@@ -7,6 +7,26 @@ namespace MySmdb.Tests;
 [Collection("Ejecución de consultas")]
 public class EditorClipboardTests
 {
+    /// <summary>
+    /// El portapapeles es de todo el sistema: si otro programa lo tiene ocupado en ese instante, copiar o pegar no hace nada.
+    /// Se repite la prueba unas veces antes de darla por fallida.
+    /// </summary>
+    private static void Retry(Action test)
+    {
+        for (int attempt = 1; ; attempt++)
+        {
+            try
+            {
+                test();
+                return;
+            }
+            catch (Xunit.Sdk.XunitException) when (attempt < 5)
+            {
+                Thread.Sleep(200);
+            }
+        }
+    }
+
     private static string Paste(QueryTab tab, string initial, string clipboard, int caret)
     {
         Clipboard.SetDataObject(clipboard, copy: true);
@@ -17,7 +37,7 @@ public class EditorClipboardTests
     }
 
     [Fact]
-    public void Pegar_inserta_el_portapapeles_en_el_cursor_y_no_duplica_la_linea() => Ui.Run(() =>
+    public void Pegar_inserta_el_portapapeles_en_el_cursor_y_no_duplica_la_linea() => Ui.Run(() => Retry(() =>
     {
         using var db = new SqliteDb();
         var groups = new Groups(db.Profile);
@@ -26,10 +46,10 @@ public class EditorClipboardTests
         Assert.Equal("SELECT 1 FROM tabla", Paste(tab, "SELECT  FROM tabla", "1", 7));
         Assert.Equal("a\nXY\nc", Paste(tab, "a\nb\nc", "XY", 2).Replace("b", "").Replace("\n\n", "\n"));
         groups.CloseAll();
-    });
+    }));
 
     [Fact]
-    public void Un_texto_copiado_como_linea_entera_desde_otro_editor_se_pega_como_texto_en_el_cursor() => Ui.Run(() =>
+    public void Un_texto_copiado_como_linea_entera_desde_otro_editor_se_pega_como_texto_en_el_cursor() => Ui.Run(() => Retry(() =>
     {
         using var db = new SqliteDb();
         var groups = new Groups(db.Profile);
@@ -48,10 +68,10 @@ public class EditorClipboardTests
         Assert.Equal("SELECT * FROM producto WHERE codigo = 'COD-12345'", tab.SqlEditor.Text);
         Assert.Equal(1, tab.SqlEditor.Document.LineCount);
         groups.CloseAll();
-    });
+    }));
 
     [Fact]
-    public void Copiar_sin_seleccion_no_copia_la_linea_entera_y_no_pisa_el_portapapeles() => Ui.Run(() =>
+    public void Copiar_sin_seleccion_no_copia_la_linea_entera_y_no_pisa_el_portapapeles() => Ui.Run(() => Retry(() =>
     {
         using var db = new SqliteDb();
         var groups = new Groups(db.Profile);
@@ -66,10 +86,10 @@ public class EditorClipboardTests
         Assert.Equal(2, tab.SqlEditor.Document.LineCount);   // ninguna línea se duplicó
         Assert.DoesNotContain("SELECT 1;\nSELECT 1;", tab.SqlEditor.Text.Replace("\r\n", "\n"));
         groups.CloseAll();
-    });
+    }));
 
     [Fact]
-    public void Con_seleccion_copiar_y_pegar_funciona_como_siempre() => Ui.Run(() =>
+    public void Con_seleccion_copiar_y_pegar_funciona_como_siempre() => Ui.Run(() => Retry(() =>
     {
         using var db = new SqliteDb();
         var groups = new Groups(db.Profile);
@@ -84,5 +104,5 @@ public class EditorClipboardTests
 
         Assert.Equal("uno dosuno", tab.SqlEditor.Text);
         groups.CloseAll();
-    });
+    }));
 }

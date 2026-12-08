@@ -68,6 +68,12 @@ public partial class MainWindow : Window
         /// <summary>Botones de dividir de la ventana flotante: se desactiva el de la orientación ya aplicada.</summary>
         public Button? SplitSideButton { get; set; }
         public Button? SplitStackButton { get; set; }
+        /// <summary>El contexto al que pertenece la ventana.</summary>
+        public WorkContext? Context { get; set; }
+        /// <summary>La ventana principal de su contexto (las flotantes tienen ventana propia).</summary>
+        public bool IsMain => Window == null;
+        /// <summary>false mientras su contexto no es el activo: una flotante así está oculta.</summary>
+        public bool Shown { get; set; } = true;
     }
 
     private const string FileFilter = "Archivos SQL (*.sql)|*.sql|Todos los archivos (*.*)|*.*";
@@ -75,7 +81,9 @@ public partial class MainWindow : Window
 
     private readonly Dictionary<ConnectionProfile, List<string>> _databases = new();
     private readonly List<TabEntry> _tabs = new();
-    private readonly GroupArea _main;
+    /// <summary>La ventana principal del contexto activo.</summary>
+    private GroupArea _main => _activeContext.Main;
+    /// <summary>Todas las zonas, de todos los contextos.</summary>
     private readonly List<GroupArea> _areas = new();
     private TabGroup _activeGroup;
 
@@ -91,10 +99,8 @@ public partial class MainWindow : Window
     {
         InitializeComponent();
         RestorePlacement();
-        _main = new GroupArea { Grid = GroupsGrid, SideBySide = AppSettings.Current.SplitSideBySide };
-        _areas.Add(_main);
-        _activeGroup = CreateGroup(_main);
-        LayoutGroups(_main);
+        _activeContext = AddContext(DefaultContextName);
+        _activeGroup = _activeContext.Main.Groups[0];
         // Al volver a esta ventana desde una flotante, sus menús y botones actúan sobre sus propias pestañas.
         Activated += (_, _) => ActivateArea(_main);
         SetExplorerVisible(AppSettings.Current.ShowExplorer);
@@ -234,6 +240,7 @@ public partial class MainWindow : Window
     private async void Window_Loaded(object sender, RoutedEventArgs e)
     {
         StartRecovery();
+        RestoreContexts(ContextStore.Load());
         RestoreOfflineSession();
         // Directamente al diálogo: conectar no debe llevarse a la conexión elegida una pestaña restaurada sin conexión.
         await ConnectCoreAsync(emptyTab: true);
@@ -432,7 +439,7 @@ public partial class MainWindow : Window
     /// </summary>
     private void CloseAll_Click(object sender, RoutedEventArgs e)
     {
-        foreach (var entry in _tabs.Where(t => !t.Pinned).ToList())
+        foreach (var entry in _tabs.Where(t => !t.Pinned && t.Group.Area.Context == _activeContext).ToList())
             if (!CloseTab(entry)) break;
     }
     private void CloseTab_Click(object sender, RoutedEventArgs e) { if (ActiveEntry != null) CloseTab(ActiveEntry); }
@@ -969,6 +976,7 @@ public partial class MainWindow : Window
     {
         bool restored = false;
         var toCollapse = new HashSet<SessionGroup>();
+        var startContext = _activeContext;
         _suspendSessionSave = true;
         try
         {
@@ -996,7 +1004,8 @@ public partial class MainWindow : Window
                 }
                 try
                 {
-                    // Cada archivo vuelve al grupo de la vista dividida en el que estaba.
+                    // Cada archivo vuelve a su contexto, y en él al grupo de la vista dividida en el que estaba.
+                    SwitchContext(ContextNamed(saved.Context));
                     if (saved.Group == 1 && _main.Groups.Count == 1)
                     {
                         CreateGroup(_main);
@@ -1032,6 +1041,7 @@ public partial class MainWindow : Window
         }
         finally
         {
+            SwitchContext(startContext);   // restaurar no cambia el contexto en que se estaba
             _suspendSessionSave = false;
         }
 
@@ -1068,13 +1078,15 @@ public partial class MainWindow : Window
                 EditorShare = Math.Round(t.Tab.EditorShare, 3),
                 Title = t.Tab.FilePath == null ? t.Tab.Title : null,
                 // Las pestañas de ventanas flotantes vuelven al primer grupo de la principal al restaurar.
-                Group = Math.Max(0, _main.Groups.IndexOf(t.Group)),
+                Group = Math.Max(0, (t.Group.Area.Context?.Main ?? _main).Groups.IndexOf(t.Group)),
+                Context = t.Group.Area.Context is { IsDefault: false } context ? context.Name : null,
                 SessionGroup = t.Tab.Group is { } shared
                     ? new SavedSessionGroup { Id = shared.Id, Name = shared.Name, Color = shared.Color, Collapsed = shared.Collapsed }
                     : null,
             })
             .ToList();
 
+        ContextStore.Save(CollectContexts());
         var sessions = _databases.Keys.ToDictionary(profile => profile.Name, TabsOf);
         if (includeUnsaved) sessions[SessionStore.OfflineKey] = TabsOf(ConnectionProfile.Offline);
         SessionStore.Save(sessions);
@@ -1218,6 +1230,8 @@ public partial class MainWindow : Window
         renameItem.InputGestureText = "F2";
         var sessionItem = new MenuItem { Header = "Grupo de sesión" };
         menu.Items.Add(sessionItem);
+        var contextItem = new MenuItem { Header = "Mover a un contexto" };
+        menu.Items.Add(contextItem);
         AddMenu("Cerrar", () => CloseTab(entry));
         ((MenuItem)menu.Items[^1]).InputGestureText = "Ctrl+W";
         AddMenu("Cerrar las demás (excepto ancladas)", () => CloseMany(t => t != entry));
@@ -1258,6 +1272,7 @@ public partial class MainWindow : Window
         {
             pinItem.IsEnabled = entry.Tab.Group == null;
             FillSessionMenu(sessionItem, entry);
+            FillContextsMenu(contextItem, entry.Group.Area.Context, target => MoveToContext(entry, target));
             FillWindowsMenu(windowItem, entry.Group.Area, area => MoveToArea(entry, area));
             renameItem.IsEnabled = entry.Tab.CanRename;
             renameItem.ToolTip = entry.Tab.CanRename ? null : "Esta pestaña se llama como su archivo; para cambiarlo, usa Guardar como";
@@ -1372,6 +1387,8 @@ public partial class MainWindow : Window
 
     private void Select(TabEntry entry)
     {
+        // Ir a una pestaña de otro contexto lleva a ese contexto.
+        if (entry.Group.Area.Context is { } context && context != _activeContext) SwitchContext(context);
         // Ir a una pestaña de un grupo plegado lo despliega.
         if (entry.Tab.Group is { Collapsed: true } shared)
         {
@@ -1568,7 +1585,7 @@ public partial class MainWindow : Window
         foreach (var area in _areas.ToList())
         {
             var empty = area.Groups.Where(g => !_tabs.Any(t => t.Group == g)).ToList();
-            if (area == _main && empty.Count == area.Groups.Count && empty.Count > 0)
+            if (area.IsMain && empty.Count == area.Groups.Count && empty.Count > 0)
                 empty.RemoveAt(0);
             if (empty.Count == 0) continue;
 
@@ -1618,7 +1635,7 @@ public partial class MainWindow : Window
 
         var area = active.Group.Area;
         area.SideBySide = sideBySide;
-        if (area == _main)
+        if (area.IsMain && area == _main)
         {
             AppSettings.Current.SplitSideBySide = sideBySide;
             try { AppSettings.Current.Save(); } catch { }
@@ -1655,7 +1672,7 @@ public partial class MainWindow : Window
         Select(source);
         var area = source.Group.Area;
         area.SideBySide = sideBySide;
-        if (area == _main)
+        if (area.IsMain && area == _main)
         {
             AppSettings.Current.SplitSideBySide = sideBySide;
             try { AppSettings.Current.Save(); } catch { }
@@ -1698,7 +1715,7 @@ public partial class MainWindow : Window
     {
         var area = _activeGroup.Area;
         area.SideBySide = sideBySide;
-        if (area == _main)
+        if (area.IsMain && area == _main)
         {
             AppSettings.Current.SplitSideBySide = sideBySide;
             try { AppSettings.Current.Save(); } catch { }
@@ -1800,7 +1817,7 @@ public partial class MainWindow : Window
     private void FloatTab(TabEntry entry) => MoveEntry(entry, NewFloatingPane());
 
     /// <summary>Devuelve la pestaña a la ventana principal.</summary>
-    private void DockToMain(TabEntry entry) => MoveToArea(entry, _main);
+    private void DockToMain(TabEntry entry) => MoveToArea(entry, entry.Group.Area.Context!.Main);
 
     private GroupArea CreateFloatingArea()
     {
@@ -1815,7 +1832,7 @@ public partial class MainWindow : Window
             Height = 720,
             WindowStartupLocation = WindowStartupLocation.CenterScreen,
         };
-        var area = new GroupArea { Grid = grid, Window = window, Status = statusBar, Name = FreeWindowName() };
+        var area = new GroupArea { Grid = grid, Window = window, Status = statusBar, Name = FreeWindowName(), Context = _activeContext };
 
         // Barra propia con lo esencial: los botones actúan sobre la pestaña de esta ventana.
         var bar = new StackPanel { Orientation = Orientation.Horizontal, Margin = new Thickness(4, 3, 4, 3) };
@@ -1865,7 +1882,7 @@ public partial class MainWindow : Window
         {
             // Cerrar la ventana (X) no cierra las pestañas: vuelven a la principal.
             if (!_areas.Remove(area)) return;   // ya se había vaciado y retirado
-            var target = _main.Groups[0];
+            var target = area.Context!.Main.Groups[0];
             foreach (var entry in _tabs.Where(t => t.Group.Area == area).ToList())
             {
                 MoveToGroup(entry, target);
@@ -1937,6 +1954,16 @@ public partial class MainWindow : Window
         entry.PinButton.ToolTip = entry.Pinned ? "Desanclar pestaña" : "Anclar pestaña";
     }
 
+    /// <summary>Pestañas con el aviso de "¿guardar los cambios?" abierto.</summary>
+    private readonly HashSet<TabEntry> _closing = new();
+
+    /// <summary>"¿Guardar los cambios?": Sí, No o Cancelar, sobre la ventana dada. (Las pruebas la sustituyen.)</summary>
+    private Func<Window, string, MessageBoxResult> _askSave = (owner, text) =>
+        MessageBox.Show(owner, text, App.Name, MessageBoxButton.YesNoCancel, MessageBoxImage.Question);
+
+    /// <summary>La ventana que contiene a la pestaña: dueña de los avisos y diálogos que salen de ella.</summary>
+    private Window OwnerOf(QueryTab tab) => Window.GetWindow(tab) ?? this;
+
     /// <param name="ask">
     /// false al salir de la aplicación: los cambios sin guardar ya quedaron en la sesión y se recuperan al volver.
     /// </param>
@@ -1946,11 +1973,20 @@ public partial class MainWindow : Window
         // Si quedan otras vistas del mismo script, cerrar esta no pierde nada: no se pregunta.
         if (ask && tab.IsDirty && tab.HasText && tab.IsLastView)
         {
-            Select(entry);
-            var answer = MessageBox.Show(this, $"¿Guardar los cambios de {tab.Title}?", App.Name,
-                MessageBoxButton.YesNoCancel, MessageBoxImage.Question);
-            if (answer == MessageBoxResult.Cancel) return false;
-            if (answer == MessageBoxResult.Yes && !Save(tab, saveAs: false)) return false;
+            // Ya hay un aviso abierto para esta pestaña (se pidió cerrarla otra vez sin contestar): no se abre otro.
+            if (!_closing.Add(entry)) return false;
+            try
+            {
+                Select(entry);
+                BringToFront(entry.Group.Area);   // el aviso sale sobre la ventana donde está la pestaña, no tapado por ella
+                var answer = _askSave(OwnerOf(tab), $"¿Guardar los cambios de {tab.Title}?");
+                if (answer == MessageBoxResult.Cancel) return false;
+                if (answer == MessageBoxResult.Yes && !Save(tab, saveAs: false)) return false;
+            }
+            finally
+            {
+                _closing.Remove(entry);
+            }
         }
 
         // Al cerrar la pestaña visible de su grupo se pasa a la vecina.
@@ -2116,7 +2152,8 @@ public partial class MainWindow : Window
         // La barra de la principal muestra la pestaña visible de esta ventana (no la de una flotante).
         StatusView.Update(VisibleTab(_main), _databases.Count > 0 ? "Listo" : "Sin conexión");
         var mainTab = VisibleTab(_main);
-        Title = mainTab != null ? $"{mainTab.Title} - {TitleConnection(mainTab)} - {App.Name}" : App.Name;
+        string context = _activeContext.IsDefault ? "" : $"[{_activeContext.Name}] ";
+        Title = mainTab != null ? $"{context}{mainTab.Title} - {TitleConnection(mainTab)} - {App.Name}" : context + App.Name;
 
         // Deshacer y Rehacer solo están disponibles si hay algo que deshacer o rehacer.
         UndoButton.IsEnabled = UndoMenuItem.IsEnabled = tab?.SqlEditor.CanUndo == true;
@@ -2253,7 +2290,7 @@ public partial class MainWindow : Window
         if (saveAs || path == null)
         {
             var dialog = new SaveFileDialog { Filter = FileFilter, FileName = SuggestedFileName(tab.Title), DefaultExt = ".sql" };
-            if (dialog.ShowDialog(this) != true) return false;
+            if (dialog.ShowDialog(OwnerOf(tab)) != true) return false;
             path = dialog.FileName;
         }
 
@@ -2266,7 +2303,7 @@ public partial class MainWindow : Window
         }
         catch (Exception ex)
         {
-            Errors.Show(this, "No se pudo guardar el archivo", ex);
+            Errors.Show(OwnerOf(tab), "No se pudo guardar el archivo", ex);
             return false;
         }
     }

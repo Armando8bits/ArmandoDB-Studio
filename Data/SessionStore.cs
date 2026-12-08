@@ -30,6 +30,9 @@ public class SessionTab
     /// <summary>Grupo de la vista dividida: 0 el primero, 1 el segundo.</summary>
     public int Group { get; set; }
 
+    /// <summary>Contexto de la pestaña; null en General.</summary>
+    public string? Context { get; set; }
+
     /// <summary>Grupo de sesión de la pestaña; null si está suelta.</summary>
     public SavedSessionGroup? SessionGroup { get; set; }
 }

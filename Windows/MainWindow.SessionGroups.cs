@@ -31,9 +31,9 @@ public partial class MainWindow
 
     private void InitializeSessionGroups()
     {
-        _confirmSession = text => MessageBox.Show(this, text, GroupDialogTitle, MessageBoxButton.YesNo, MessageBoxImage.Warning,
+        _confirmSession = text => MessageBox.Show(Current is { } tab ? OwnerOf(tab) : this, text, GroupDialogTitle, MessageBoxButton.YesNo, MessageBoxImage.Warning,
             MessageBoxResult.No) == MessageBoxResult.Yes;
-        _confirmCloseCopy = text => MessageBox.Show(this, text, "Vista duplicada", MessageBoxButton.YesNo, MessageBoxImage.Question,
+        _confirmCloseCopy = text => MessageBox.Show(Current is { } tab ? OwnerOf(tab) : this, text, "Vista duplicada", MessageBoxButton.YesNo, MessageBoxImage.Question,
             MessageBoxResult.No) == MessageBoxResult.Yes;
         _keepAliveTimer.Tick += (_, _) =>
         {
@@ -350,6 +350,8 @@ public partial class MainWindow
         menu.Items.Add(collapse);
         var windows = new MenuItem { Header = "Mover el grupo a una ventana" };
         menu.Items.Add(windows);
+        var contexts = new MenuItem { Header = "Mover el grupo a un contexto" };
+        menu.Items.Add(contexts);
         menu.Items.Add(new Separator());
         var ungroup = Item("Desagrupar", () => Ungroup(group));
         menu.Items.Add(ungroup);
@@ -360,6 +362,7 @@ public partial class MainWindow
             collapse.IsEnabled = group.Collapsed || CanCollapse(group);
             collapse.Header = group.Collapsed ? "Desplegar" : "Plegar";
             FillWindowsMenu(windows, pane().Area, area => MoveGroupToArea(group, area));
+            FillContextsMenu(contexts, pane().Area.Context, target => MoveGroupToContext(group, target));
         };
         MenuIcons.Apply(menu);
         return menu;
