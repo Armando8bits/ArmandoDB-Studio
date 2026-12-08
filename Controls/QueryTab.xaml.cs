@@ -2082,17 +2082,26 @@ public static class TextFiles
 public class ErrorLineColorizer : ICSharpCode.AvalonEdit.Rendering.DocumentColorizingTransformer
 {
     private const string Prefix = "Error";
+    /// <summary>Lo que va en verde de una línea "Consulta OK, n filas afectadas (…)": solo esto, el resto queda normal.</summary>
+    internal const string OkPrefix = "Consulta OK";
 
     protected override void ColorizeLine(ICSharpCode.AvalonEdit.Document.DocumentLine line)
     {
-        if (line.Length < Prefix.Length || CurrentContext.Document.GetText(line.Offset, Prefix.Length) != Prefix) return;
-        ChangeLinePart(line.Offset, line.EndOffset, element =>
-        {
-            element.TextRunProperties.SetForegroundBrush(Theme.Brush("Brush.ErrorText"));
-            var face = element.TextRunProperties.Typeface;
-            element.TextRunProperties.SetTypeface(new Typeface(face.FontFamily, face.Style, FontWeights.SemiBold, face.Stretch));
-        });
+        if (StartsWith(line, OkPrefix))
+            Paint(line.Offset, line.Offset + OkPrefix.Length, "Brush.OkText");
+        else if (StartsWith(line, Prefix))
+            Paint(line.Offset, line.EndOffset, "Brush.ErrorText");
     }
+
+    private bool StartsWith(ICSharpCode.AvalonEdit.Document.DocumentLine line, string prefix) =>
+        line.Length >= prefix.Length && CurrentContext.Document.GetText(line.Offset, prefix.Length) == prefix;
+
+    private void Paint(int start, int end, string brush) => ChangeLinePart(start, end, element =>
+    {
+        element.TextRunProperties.SetForegroundBrush(Theme.Brush(brush));
+        var face = element.TextRunProperties.Typeface;
+        element.TextRunProperties.SetTypeface(new Typeface(face.FontFamily, face.Style, FontWeights.SemiBold, face.Stretch));
+    });
 }
 
 public static class CellText

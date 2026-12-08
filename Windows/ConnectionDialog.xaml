@@ -39,7 +39,7 @@
                         <StackPanel Orientation="Horizontal">
                             <!-- Signo más -->
                             <Canvas Width="16" Height="16" Margin="0,0,6,0" VerticalAlignment="Center">
-                                <Path Data="M8,3 V13 M3,8 H13" Stroke="#FF34A853" StrokeThickness="2.4"
+                                <Path Data="M8,3 V13 M3,8 H13" Stroke="#FF7E57C2" StrokeThickness="2.4"
                                       StrokeStartLineCap="Round" StrokeEndLineCap="Round"/>
                             </Canvas>
                             <TextBlock Text="Nueva" VerticalAlignment="Center"/>
@@ -123,10 +123,10 @@
                     <StackPanel Orientation="Horizontal">
                         <!-- Enchufe -->
                         <Canvas Width="16" Height="16" Margin="0,0,6,0" VerticalAlignment="Center">
-                            <Path Data="M5.5,1.5 V5 M10.5,1.5 V5 M8,12 V15" Stroke="#FF1F6E36" StrokeThickness="1.8"
+                            <Path Data="M5.5,1.5 V5 M10.5,1.5 V5 M8,12 V15" Stroke="#FF4A2F8F" StrokeThickness="1.8"
                                   StrokeStartLineCap="Round" StrokeEndLineCap="Round"/>
                             <Path Data="M3.5,5 H12.5 V8 C12.5,10.5 10.5,12 8,12 C5.5,12 3.5,10.5 3.5,8 Z"
-                                  Fill="#FF34A853" Stroke="#FF1F6E36" StrokeLineJoin="Round"/>
+                                  Fill="#FF7E57C2" Stroke="#FF4A2F8F" StrokeLineJoin="Round"/>
                         </Canvas>
                         <TextBlock Text="Conectar" VerticalAlignment="Center"/>
                     </StackPanel>

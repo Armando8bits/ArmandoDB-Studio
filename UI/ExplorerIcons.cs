@@ -33,8 +33,8 @@ public static class ExplorerIcons
     private static readonly Brush Green = Frozen(0x3F, 0xC0, 0x5A);
     private static readonly Brush Gray = Frozen(0x7A, 0x7A, 0x7A);
     private static readonly Brush GrayLight = Frozen(0xD9, 0xD9, 0xD9);
-    private static readonly Brush PlugGreen = Frozen(0x34, 0xA8, 0x53);
-    private static readonly Brush PlugGreenDark = Frozen(0x1F, 0x6E, 0x36);
+    private static readonly Brush PlugViolet = Frozen(0x7E, 0x57, 0xC2);
+    private static readonly Brush PlugVioletDark = Frozen(0x4A, 0x2F, 0x8F);
     private static readonly Brush Red = Frozen(0xD1, 0x34, 0x38);
     private static readonly Brush FolderYellow = Frozen(0xE8, 0xB6, 0x4C);
     private static readonly Brush FolderDark = Frozen(0xA0, 0x7A, 0x1C);
@@ -145,9 +145,9 @@ public static class ExplorerIcons
                 break;
 
             case ExplorerIcon.Connect:
-                // Enchufe verde (el mismo del botón Conectar de la pantalla de conexión).
-                Add("M5.5,1.5 V5 M10.5,1.5 V5 M8,12 V15", null, PlugGreenDark, 1.8);
-                Add("M3.5,5 H12.5 V8 C12.5,10.5 10.5,12 8,12 C5.5,12 3.5,10.5 3.5,8 Z", PlugGreen, PlugGreenDark);
+                // Enchufe violeta (el mismo del botón Conectar de la pantalla de conexión).
+                Add("M5.5,1.5 V5 M10.5,1.5 V5 M8,12 V15", null, PlugVioletDark, 1.8);
+                Add("M3.5,5 H12.5 V8 C12.5,10.5 10.5,12 8,12 C5.5,12 3.5,10.5 3.5,8 Z", PlugViolet, PlugVioletDark);
                 break;
 
             case ExplorerIcon.Disconnect:
