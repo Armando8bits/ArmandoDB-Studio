@@ -92,8 +92,8 @@
                           ToolTip="Incluye el selector de base de datos"/>
                 <Separator/>
                 <MenuItem x:Name="PinMenuItem" Header="_Anclar o desanclar pestaña" Click="TogglePin_Click"/>
-                <MenuItem Header="Pestaña _siguiente" InputGestureText="Ctrl+Tab" Click="NextTab_Click"/>
-                <MenuItem Header="Pestaña a_nterior" InputGestureText="Ctrl+Mayús+Tab" Click="PreviousTab_Click"/>
+                <MenuItem Header="Pestaña _siguiente" InputGestureText="Ctrl+Tab / Ctrl+AvPág" Click="NextTab_Click"/>
+                <MenuItem Header="Pestaña a_nterior" InputGestureText="Ctrl+Mayús+Tab / Ctrl+RePág" Click="PreviousTab_Click"/>
                 <Separator/>
                 <MenuItem x:Name="SplitSideMenuItem" Header="Paneles: _izquierda / derecha" InputGestureText="Alt+← / Alt+→" Click="SplitSideBySide_Click"/>
                 <MenuItem x:Name="SplitStackMenuItem" Header="Paneles: a_rriba / abajo" InputGestureText="Alt+↑ / Alt+↓" Click="SplitStacked_Click"/>

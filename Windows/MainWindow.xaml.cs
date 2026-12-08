@@ -407,21 +407,37 @@ public partial class MainWindow : Window
             e.Handled = true;
             if (ActiveEntry != null) CloseTab(ActiveEntry);
         }
-        else if (e.Key == Key.Tab && modifiers == ModifierKeys.Control)
+        else if (TabNavigationStep(e.Key, modifiers, Keyboard.FocusedElement) is { } step)
         {
             e.Handled = true;
-            SelectRelative(1);
-        }
-        else if (e.Key == Key.Tab && modifiers == (ModifierKeys.Control | ModifierKeys.Shift))
-        {
-            e.Handled = true;
-            SelectRelative(-1);
+            SelectRelative(step);
         }
         else if (modifiers == ModifierKeys.Alt && (e.SystemKey == Key.Pause || e.SystemKey == Key.Cancel))
         {
             e.Handled = true;
             Current?.Cancel();
         }
+    }
+
+    /// <summary>
+    /// Pasos para moverse entre pestañas con el teclado: Ctrl+Tab y Ctrl+AvPág siguen, con Mayús (o Ctrl+RePág) vuelven;
+    /// Ctrl+→ y Ctrl+← también, salvo donde se escribe (en el editor y en los cuadros de texto son saltar por palabras).
+    /// Null si la combinación no es de navegación.
+    /// </summary>
+    public static int? TabNavigationStep(Key key, ModifierKeys modifiers, object? focused)
+    {
+        bool typing = focused is ICSharpCode.AvalonEdit.Editing.TextArea or System.Windows.Controls.TextBox or PasswordBox
+            or ComboBox or ComboBoxItem;
+        return (key, modifiers) switch
+        {
+            (Key.Tab, ModifierKeys.Control) => 1,
+            (Key.Tab, ModifierKeys.Control | ModifierKeys.Shift) => -1,
+            (Key.PageDown, ModifierKeys.Control) => 1,
+            (Key.PageUp, ModifierKeys.Control) => -1,
+            (Key.Right, ModifierKeys.Control) when !typing => 1,
+            (Key.Left, ModifierKeys.Control) when !typing => -1,
+            _ => null,
+        };
     }
 
     // ---------- Menú y barra de herramientas ----------
@@ -615,7 +631,8 @@ public partial class MainWindow : Window
             "Ctrl+H\t\t\tHistorial de consultas\n" +
             "Ctrl+Mayús+B\t\tBuscar en la base de datos\n" +
             "Ctrl+W\t\t\tCerrar la pestaña\n" +
-            "Ctrl+Tab\t\tPestaña siguiente (con Mayús, anterior)\n\n" +
+            "Ctrl+Tab / Ctrl+AvPág\tPestaña siguiente (con Mayús / RePág, anterior)\n" +
+            "Ctrl+→ / Ctrl+←\t\tPestaña siguiente / anterior (fuera del editor)\n\n" +
             "Ctrl+Z / Ctrl+Y\t\tDeshacer / Rehacer\n" +
             "Ctrl+F / Ctrl+Mayús+H\tBuscar / Reemplazar\n" +
             "Ctrl+Mayús+F\t\tFormatear SQL\n" +
