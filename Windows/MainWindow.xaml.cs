@@ -339,6 +339,11 @@ public partial class MainWindow : Window
             e.Handled = true;
             FormatCurrent();
         }
+        else if (modifiers == ModifierKeys.Control && e.Key == Key.T)
+        {
+            e.Handled = true;
+            Current?.ToggleResultsAsText();
+        }
         else if (modifiers == ModifierKeys.Control && e.Key == Key.Space)
         {
             e.Handled = true;
@@ -618,6 +623,7 @@ public partial class MainWindow : Window
     private void Undo_Click(object sender, RoutedEventArgs e) => Current?.SqlEditor.Undo();
     private void Redo_Click(object sender, RoutedEventArgs e) => Current?.SqlEditor.Redo();
     private void ToggleResultFilter_Click(object sender, RoutedEventArgs e) => Current?.ToggleResultFilter();
+    private void ToggleResultsText_Click(object sender, RoutedEventArgs e) => Current?.ToggleResultsAsText();
     private void About_Click(object sender, RoutedEventArgs e) => new AboutWindow(this).ShowDialog();
 
     private void Shortcuts_Click(object sender, RoutedEventArgs e) =>
@@ -639,6 +645,7 @@ public partial class MainWindow : Window
             "Ctrl+Espacio\t\tAutocompletar\n" +
             "Tab\t\t\tExpandir un fragmento (sel, upd, ij...)\n\n" +
             "Ctrl+Mayús+L\t\tFiltrar los resultados\n" +
+            "Ctrl+T\t\t\tResultados como texto o cuadrículas\n" +
             "Ctrl+B\t\t\tMostrar u ocultar el explorador\n" +
             "Alt o F10\t\t\tMostrar el menú si está oculto\n" +
             "F2 o doble clic\tCambiar el nombre de la pestaña (si no tiene archivo)\n" +

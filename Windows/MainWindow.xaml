@@ -81,6 +81,7 @@
                 <MenuItem x:Name="ExplainMenuItem" Header="Mostrar el _plan de ejecución" InputGestureText="Ctrl+L" Click="Explain_Click"/>
                 <Separator/>
                 <MenuItem Header="_Filtrar resultados" InputGestureText="Ctrl+Mayús+L" Click="ToggleResultFilter_Click"/>
+                <MenuItem Header="Resultados como _texto / cuadrículas" InputGestureText="Ctrl+T" Click="ToggleResultsText_Click"/>
             </MenuItem>
             <MenuItem Header="_Ventana" SubmenuOpened="WindowMenu_SubmenuOpened">
                 <MenuItem Header="Mostrar u ocultar el _explorador de objetos" InputGestureText="Ctrl+B" Click="ToggleExplorer_Click"/>

@@ -62,6 +62,7 @@
 
         <!-- Minimizar / maximizar el panel de resultados, sobre el extremo derecho de su fila de pestañas. -->
         <StackPanel Grid.Row="2" Panel.ZIndex="1" Orientation="Horizontal" HorizontalAlignment="Right" VerticalAlignment="Top" Margin="0,3,4,0">
+            <Button x:Name="ResultsViewButton" Click="ResultsView_Click" Padding="8,3" Margin="0,0,6,0" Focusable="False"/>
             <Button x:Name="MinimizeResultsButton" Click="MinimizeResults_Click" Padding="5,3" Margin="0,0,2,0" Focusable="False"/>
             <Button x:Name="MaximizeResultsButton" Click="MaximizeResults_Click" Padding="5,3" Focusable="False"/>
         </StackPanel>

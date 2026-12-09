@@ -190,7 +190,7 @@ public partial class QueryTab : UserControl
         });
         Messages.TextArea.TextView.LineTransformers.Add(new ErrorLineColorizer());
         PlanView.TextArea.TextView.LineTransformers.Add(new ErrorLineColorizer());
-        foreach (var editor in new[] { Editor, Messages, PlanView })
+        foreach (var editor in new[] { Editor, Messages, PlanView, _resultsText })
         {
             // El editor no lo pinta el tema Fluent: sus colores salen de la paleta y cambian solos con el tema.
             editor.SetResourceReference(BackgroundProperty, "Brush.EditorBackground");
@@ -204,6 +204,11 @@ public partial class QueryTab : UserControl
         Editor.ContextMenu = ClipboardMenu(Editor, editable: true);
         Messages.ContextMenu = ClipboardMenu(Messages, editable: false);
         PlanView.ContextMenu = ClipboardMenu(PlanView, editable: false);
+        CopyWithKeyboard(Messages);
+        CopyWithKeyboard(PlanView);
+        CopyWithKeyboard(_resultsText);
+        _resultsText.ContextMenu = ClipboardMenu(_resultsText, editable: false);
+        UpdateResultsViewButton();
         ApplyFont();
         ApplyTheme();
         ApplyDialect();
@@ -531,7 +536,7 @@ public partial class QueryTab : UserControl
         Editor.FontFamily = family;
         Editor.FontSize = settings.EditorFontSize;
         Messages.FontSize = settings.EditorFontSize;
-        PlanView.FontSize = settings.EditorFontSize;
+        PlanView.FontSize = _resultsText.FontSize = settings.EditorFontSize;
         foreach (var grid in _grids)
             grid.FontSize = settings.GridFontSize;
     }
@@ -540,7 +545,7 @@ public partial class QueryTab : UserControl
     public void ApplyTheme()
     {
         var foreground = Theme.Brush("Brush.EditorForeground");
-        foreach (var editor in new[] { Editor, Messages, PlanView })
+        foreach (var editor in new[] { Editor, Messages, PlanView, _resultsText })
         {
             editor.TextArea.Caret.CaretBrush = foreground;
             editor.TextArea.TextView.Redraw();
@@ -1595,8 +1600,37 @@ public partial class QueryTab : UserControl
         FilterInfo.Text = filter.Length == 0 || _grids.Count == 0 ? "" : $"Mostrando {shown:N0} de {total:N0} filas";
     }
 
+    private List<ResultSet> _lastResults = new();
+    private readonly TextEditor _resultsText = new()
+    {
+        IsReadOnly = true, FontFamily = new FontFamily("Consolas"), WordWrap = false, ShowLineNumbers = false,
+        Padding = new Thickness(4, 2, 4, 2),
+        VerticalScrollBarVisibility = ScrollBarVisibility.Auto, HorizontalScrollBarVisibility = ScrollBarVisibility.Auto,
+    };
+
+    /// <summary>Los resultados se ven como texto en un solo cuadro (se pueden copiar todos de una vez) y no como cuadrículas.</summary>
+    public bool ResultsAsText { get; private set; }
+
+    public void ToggleResultsAsText()
+    {
+        ResultsAsText = !ResultsAsText;
+        UpdateResultsViewButton();
+        ShowResults(_lastResults);
+    }
+
+    private void ResultsView_Click(object sender, RoutedEventArgs e) => ToggleResultsAsText();
+
+    private void UpdateResultsViewButton()
+    {
+        ResultsViewButton.Content = ResultsAsText ? "Ver cuadrículas" : "Ver como texto";
+        ResultsViewButton.ToolTip = ResultsAsText
+            ? "Volver a ver los resultados en cuadrículas (Ctrl+T)"
+            : "Ver todos los resultados como texto en un solo cuadro, para copiarlos de una vez (Ctrl+T)";
+    }
+
     private void ShowResults(List<ResultSet> results)
     {
+        _lastResults = results;
         _grids.Clear();
         _columnAnchor.Clear();   // si no, las cuadrículas anteriores (y sus filas) seguirían en memoria
         // Resultados nuevos: el filtro anterior ya no aplica.
@@ -1608,6 +1642,13 @@ public partial class QueryTab : UserControl
         if (results.Count == 0)
         {
             ResultsHost.Content = null;
+            return;
+        }
+        if (ResultsAsText)
+        {
+            _resultsText.Text = ResultText.Format(results);
+            _resultsText.ScrollToHome();
+            ResultsHost.Content = _resultsText;
             return;
         }
         if (results.Count == 1)
@@ -1874,6 +1915,20 @@ public partial class QueryTab : UserControl
         MenuIcons.Apply(menu);
         return menu;
     }
+
+    /// <summary>
+    /// Ctrl+C y Ctrl+Insert copian la selección de un visor de solo lectura (Mensajes, plan). Se hace aquí y no con el
+    /// editor, que ante un portapapeles ocupado por otra aplicación no copia y no avisa: así al menos se ve el error.
+    /// </summary>
+    private void CopyWithKeyboard(TextEditor viewer) => viewer.TextArea.PreviewKeyDown += (_, e) =>
+    {
+        if (!CopyKey(e.Key, Keyboard.Modifiers) || viewer.TextArea.Selection.IsEmpty) return;
+        e.Handled = true;
+        CopyText(viewer.TextArea.Selection.GetText());
+    };
+
+    public static bool CopyKey(Key key, ModifierKeys modifiers) =>
+        (key == Key.C && modifiers == ModifierKeys.Control) || (key == Key.Insert && modifiers == ModifierKeys.Control);
 
     private void CopyText(string text)
     {
