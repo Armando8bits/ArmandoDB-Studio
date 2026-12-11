@@ -8,6 +8,9 @@ namespace MySmdb;
 /// </summary>
 public static class StatementRunner
 {
+    /// <summary>Errores que la base de datos devuelve en medio de la lectura antes de dar por perdido lo que sigue.</summary>
+    private const int MaxRecoveredErrors = 10;
+
     /// <param name="RecordsAffected">Filas afectadas, o -1 si la sentencia no modifica filas.</param>
     /// <param name="AnyResultSet">Devolvió al menos un conjunto de resultados.</param>
     /// <param name="Truncated">Se alcanzó el tope de filas: el resto no se leyó, ni los resultados siguientes.</param>
@@ -16,6 +19,11 @@ public static class StatementRunner
     /// <param name="results">Lista a la que se añaden los conjuntos de resultados, en orden.</param>
     /// <param name="maxRows">Tope de filas por conjunto; al alcanzarlo se cancela la consulta.</param>
     /// <param name="onResult">Aviso al terminar de leer cada conjunto (para anotarlo en el registro).</param>
+    /// <remarks>
+    /// Un error de la base de datos a mitad del lote (p. ej. un procedimiento que hace RAISERROR y luego devuelve una
+    /// tabla con su código y mensaje) no corta la lectura: los conjuntos que siguen se añaden a <paramref name="results"/>
+    /// y, al terminar, se lanza el primer error, con su código. Así el resultado se ve completo y el error no se pierde.
+    /// </remarks>
     public static async Task<Outcome> RunAsync(DbConnection connection, string sql, int maxRows, List<ResultSet> results,
         CancellationToken token, Action<ResultSet>? onResult = null)
     {
@@ -25,34 +33,40 @@ public static class StatementRunner
         var reader = await cmd.ExecuteReaderAsync(token);
 
         bool anyResultSet = false, truncated = false;
+        var errors = new List<Exception>();
         try
         {
-            do
+            bool more = true;
+            while (more)
             {
-                if (reader.FieldCount == 0) continue;
-                anyResultSet = true;
-
-                var columns = new string[reader.FieldCount];
-                for (int i = 0; i < columns.Length; i++)
-                    columns[i] = reader.GetName(i);
-
-                var result = new ResultSet { Columns = columns, SourceTable = SingleSourceTable(reader) };
-                while (await reader.ReadAsync(token))
+                if (reader.FieldCount > 0)
                 {
-                    if (result.Rows.Count >= maxRows)
-                    {
-                        result.Truncated = truncated = true;
-                        break;
-                    }
-                    var row = new object?[columns.Length];
-                    for (int i = 0; i < row.Length; i++)
-                        row[i] = ReadValue(reader, i);
-                    result.Rows.Add(row);
-                }
-                results.Add(result);
-                onResult?.Invoke(result);
-            } while (!truncated && await reader.NextResultAsync(token));
+                    anyResultSet = true;
 
+                    var columns = new string[reader.FieldCount];
+                    for (int i = 0; i < columns.Length; i++)
+                        columns[i] = reader.GetName(i);
+
+                    var result = new ResultSet { Columns = columns, SourceTable = SingleSourceTable(reader) };
+                    while (await Survive(() => reader.ReadAsync(token), errors, token))
+                    {
+                        if (result.Rows.Count >= maxRows)
+                        {
+                            result.Truncated = truncated = true;
+                            break;
+                        }
+                        var row = new object?[columns.Length];
+                        for (int i = 0; i < row.Length; i++)
+                            row[i] = ReadValue(reader, i);
+                        result.Rows.Add(row);
+                    }
+                    results.Add(result);
+                    onResult?.Invoke(result);
+                }
+                more = !truncated && await Survive(() => reader.NextResultAsync(token), errors, token);
+            }
+
+            if (errors.Count > 0) throw errors[0];
             return new Outcome(truncated ? -1 : reader.RecordsAffected, anyResultSet, truncated);
         }
         finally
@@ -67,6 +81,25 @@ public static class StatementRunner
             else
             {
                 await reader.DisposeAsync();
+            }
+        }
+    }
+
+    /// <summary>
+    /// Ejecuta un paso de lectura. Si la base de datos devuelve un error en ese paso, se guarda y se repite el paso:
+    /// el lector sigue con lo que venga después (la siguiente fila o el siguiente conjunto). Tras varios errores, se da por perdido.
+    /// </summary>
+    private static async Task<bool> Survive(Func<Task<bool>> step, List<Exception> errors, CancellationToken token)
+    {
+        while (true)
+        {
+            try
+            {
+                return await step();
+            }
+            catch (Exception ex) when (Db.IsDatabaseError(ex) && !token.IsCancellationRequested && errors.Count < MaxRecoveredErrors)
+            {
+                errors.Add(ex);
             }
         }
     }
